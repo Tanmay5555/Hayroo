@@ -6,6 +6,7 @@
 [![API Documentation](https://img.shields.io/badge/OpenAPI%203.0-Swagger%20Docs-85EA2D.svg?logo=swagger)](https://hayroo-d6uv.onrender.com/api-docs)
 [![Frontend](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Vite%20%2B%20Tailwind%204-cyan.svg?logo=react)](https://hayroo-mocha.vercel.app)
 [![Backend](https://img.shields.io/badge/Backend-Node.js%2022%20%2B%20Express%205-green.svg?logo=node.js)](https://hayroo-d6uv.onrender.com)
+[![Docker Ready](https://img.shields.io/badge/Docker-Compose%20Ready-blue.svg?logo=docker)](DOCKER.md)
 [![License](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **Hayroo** is an enterprise-grade, high-scale multi-vendor e-commerce marketplace platform engineered for **100,000+ SKUs across diverse consumer categories** and **10,000+ concurrent active shoppers**. 
@@ -200,6 +201,29 @@ flowchart TD
 | **Delivery Partner** | Delivery run-sheet, package pickup, OTP doorstep verification. | `/delivery` | Role: `DELIVERY_PARTNER` |
 | **Administrator** | Executive analytics, master catalog, order status, KYC approvals, festive themes. | `/admin` | Role: `ADMIN` |
 | **Support Staff** | Customer inquiries, dispute arbitration, return inspects. | `/contact`, `/faq` | Role: `SUPPORT_STAFF` |
+
+---
+
+## 🐳 One-Click Docker Containerization (Recommended)
+
+Run the entire full-stack platform (MongoDB 7, Node.js 22 Express Backend, and Nginx React 19 Frontend) inside isolated, production-grade Docker containers:
+
+```bash
+# 1. Build and start all 3 services in background
+docker compose up --build -d
+
+# 2. Seed database with categories, 30+ products, coupons & demo accounts
+docker compose exec backend npm run seed
+```
+
+| Service | Access URL | Notes |
+| :--- | :--- | :--- |
+| **Storefront & Admin** | `http://localhost` | Served via Nginx with SPA routing & reverse proxy |
+| **Backend REST API** | `http://localhost:5000/api/v1` | Express 5 API running under non-root `node` |
+| **API Health Check** | `http://localhost:5000/health` | Live DB status & server uptime |
+| **Interactive API Docs** | `http://localhost:5000/api-docs` | OpenAPI 3.0 Swagger UI |
+
+> 📖 **Full Docker Architecture & Operations**: Read [DOCKER.md](DOCKER.md) for custom environment variables, volumes, and troubleshooting.
 
 ---
 
