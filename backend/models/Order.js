@@ -85,6 +85,7 @@ const orderSchema = new mongoose.Schema(
     },
     razorpayOrderId: { type: String },
     razorpayPaymentId: { type: String },
+    idempotencyKey: { type: String },
     paymentExpiresAt: { type: Date },
     subtotal: { type: Number, required: true },
     discountAmount: { type: Number, default: 0 },
@@ -118,5 +119,9 @@ orderSchema.index(
 );
 orderSchema.index({ razorpayOrderId: 1 });
 orderSchema.index({ paymentStatus: 1, paymentExpiresAt: 1 });
+orderSchema.index(
+  { user: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+);
 
 export default mongoose.models.Order || mongoose.model('Order', orderSchema);

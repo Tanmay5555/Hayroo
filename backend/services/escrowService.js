@@ -35,19 +35,19 @@ export const creditOrderEscrowIdempotently = async (order, session = null) => {
     );
 
     if (prof) {
-      await SellerLedger.create(
-        [
-          {
-            sellerId: part.sellerId,
-            referenceType: 'ORDER_CREDIT',
-            referenceId: part.subOrderNumber,
-            amount: part.sellerNetPayout,
-            balanceAfter: prof.unsettledEscrowBalance,
-            description: `Escrow hold for sub-order ${part.subOrderNumber} (T+7 release)`,
-          },
-        ],
-        session ? { session } : undefined
-      );
+      const ledgerDoc = {
+        sellerId: part.sellerId,
+        referenceType: 'ORDER_CREDIT',
+        referenceId: part.subOrderNumber,
+        amount: part.sellerNetPayout,
+        balanceAfter: prof.unsettledEscrowBalance,
+        description: `Escrow hold for sub-order ${part.subOrderNumber} (T+7 release)`,
+      };
+      if (session) {
+        await SellerLedger.create([ledgerDoc], { session });
+      } else {
+        await SellerLedger.create(ledgerDoc);
+      }
     }
   }
 };
