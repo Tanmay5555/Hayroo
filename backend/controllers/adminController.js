@@ -1,6 +1,7 @@
 import Order from '../models/Order.js';
 import Product from '../models/Product.js';
 import User from '../models/User.js';
+import { sendOrderShippedEmail } from '../services/notificationService.js';
 import SellerProfile from '../models/SellerProfile.js';
 import SellerKYC from '../models/SellerKYC.js';
 import ReturnRequest from '../models/ReturnRequest.js';
@@ -152,6 +153,22 @@ export const updateOrderStatus = asyncHandler(async (req, res) => {
     note: `Order status updated to ${mappedStatus} by administrator`,
   });
   await order.save();
+
+  if (mappedStatus === 'In Transit') {
+    try {
+      const buyer = await User.findById(order.user).select('email fullName');
+      if (buyer?.email) {
+        await sendOrderShippedEmail({
+          to: buyer.email,
+          fullName: buyer.fullName,
+          orderId: order.orderId,
+          trackingNumber: order.subOrders?.[0]?.shipment?.trackingNumber || '',
+        });
+      }
+    } catch {
+      // Non-blocking notification
+    }
+  }
 
   return sendResponse(res, 200, 'Order status updated successfully', order);
 });

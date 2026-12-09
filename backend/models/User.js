@@ -36,6 +36,13 @@ const userSchema = new mongoose.Schema(
     // Temporary OTP store for phone verification
     otpCode: { type: String },
     otpExpiresAt: { type: Date },
+    otpAttempts: { type: Number, default: 0 },
+    otpLockedUntil: { type: Date },
+    // Hashed single-use password reset & email verification tokens
+    resetPasswordTokenHash: { type: String },
+    resetPasswordExpiresAt: { type: Date },
+    emailVerificationTokenHash: { type: String },
+    emailVerificationExpiresAt: { type: Date },
   },
   { timestamps: true }
 );

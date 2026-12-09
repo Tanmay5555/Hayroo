@@ -3,6 +3,8 @@ import SellerKYC from '../models/SellerKYC.js';
 import SellerLedger from '../models/SellerLedger.js';
 import Product from '../models/Product.js';
 import Order from '../models/Order.js';
+import User from '../models/User.js';
+import { sendOrderShippedEmail } from '../services/notificationService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
 
@@ -266,6 +268,20 @@ export const generateShippingLabel = asyncHandler(async (req, res) => {
   };
 
   await order.save();
+
+  try {
+    const buyer = await User.findById(order.user).select('email fullName');
+    if (buyer?.email) {
+      await sendOrderShippedEmail({
+        to: buyer.email,
+        fullName: buyer.fullName,
+        orderId: order.orderId,
+        trackingNumber: awb,
+      });
+    }
+  } catch {
+    // Non-blocking notification
+  }
 
   return sendResponse(res, 200, 'Shipping label and AWB generated successfully', {
     subOrderId,
