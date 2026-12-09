@@ -29,27 +29,37 @@ app.use(
 
 // Build allowed CORS origins list from environment & defaults
 const defaultOrigins = [
-  'http://localhost:5173',
-  'http://localhost:5174',
-  'http://localhost:3000',
-  'http://127.0.0.1:5173',
   'https://apexbazaar.com',
   'https://www.apexbazaar.com',
   'https://hayroo.store',
   'https://www.hayroo.store',
   'https://hayroo-mocha.vercel.app',
+  ...(!isProd
+    ? [
+        'http://localhost:5173',
+        'http://localhost:5174',
+        'http://localhost:3000',
+        'http://127.0.0.1:5173',
+      ]
+    : []),
 ];
 
-const envOrigins = (process.env.CORS_ORIGINS || '')
-  .split(',')
-  .map((o) => o.trim())
-  .filter(Boolean);
+const parseOrigins = (raw) =>
+  (raw || '')
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
+const envOrigins = [
+  ...parseOrigins(process.env.ALLOWED_ORIGINS),
+  ...parseOrigins(process.env.CORS_ORIGINS),
+];
 
 const allowedOrigins = Array.from(
   new Set([
     ...defaultOrigins,
     ...envOrigins,
-    ...(process.env.CLIENT_URL ? [process.env.CLIENT_URL.trim()] : []),
+    ...(process.env.CLIENT_URL ? [process.env.CLIENT_URL.trim().replace(/\/+$/, '')] : []),
   ])
 );
 
@@ -60,14 +70,11 @@ app.use(
       if (!origin) {
         return callback(null, true);
       }
-      if (
-        allowedOrigins.includes(origin) ||
-        origin.endsWith('.vercel.app') ||
-        origin.includes('vercel.app')
-      ) {
+      const normalizedOrigin = origin.replace(/\/+$/, '');
+      if (allowedOrigins.includes(normalizedOrigin)) {
         return callback(null, true);
       }
-      if (!isProd && (origin.startsWith('http://localhost:') || origin.startsWith('http://127.0.0.1:'))) {
+      if (!isProd && (normalizedOrigin.startsWith('http://localhost:') || normalizedOrigin.startsWith('http://127.0.0.1:'))) {
         return callback(null, true);
       }
       return callback(new Error('Origin not allowed by CORS'));
