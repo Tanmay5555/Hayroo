@@ -83,20 +83,28 @@ describe('Phase 1.5 — Access Control: Suspended Accounts & Unapproved Sellers 
     expect(refreshRes.statusCode).toEqual(403);
   });
 
-  it('defaults newly registered SELLER to isApproved: false and blocks product creation until approved', async () => {
+  it('defaults newly onboarded SELLER to isApproved: false and blocks product creation until approved', async () => {
     const regRes = await request(app)
       .post('/api/v1/auth/register')
       .send({
         fullName: 'Unverified Merchant',
         email: 'unverifiedseller@example.com',
-        password: 'password123',
+        password: 'StrongPassword@123',
         phoneNumber: '+919888800061',
         role: 'SELLER',
       });
 
     expect(regRes.statusCode).toEqual(201);
-    const sellerToken = regRes.body.data.accessToken;
-    const sellerProfileId = regRes.body.data.user.sellerProfileId;
+    expect(regRes.body.data.user.role).toBe('CUSTOMER');
+
+    const applyRes = await request(app)
+      .post('/api/v1/seller/apply')
+      .set('Authorization', `Bearer ${regRes.body.data.accessToken}`)
+      .send({ businessName: 'Unverified Merchant Store' });
+
+    expect(applyRes.statusCode).toEqual(201);
+    const sellerToken = applyRes.body.data.accessToken;
+    const sellerProfileId = applyRes.body.data.user.sellerProfileId;
 
     const profile = await SellerProfile.findById(sellerProfileId);
     expect(profile).toBeTruthy();

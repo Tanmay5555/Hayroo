@@ -154,12 +154,21 @@ const authLimiter = rateLimit({
   message: { success: false, message: 'Too many authentication attempts. Please try again in 15 minutes.' },
 });
 
+const otpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => isTest,
+  message: { success: false, message: 'Too many OTP requests. Please wait 15 minutes.' },
+});
+
 app.use('/api/v1/auth/login', authLimiter);
 app.use('/api/v1/auth/register', authLimiter);
-app.use('/api/v1/auth/forgot-password', authLimiter);
+app.use('/api/v1/auth/forgot-password', otpLimiter);
 app.use('/api/v1/auth/reset-password', authLimiter);
-app.use('/api/v1/auth/phone/otp-request', authLimiter);
-app.use('/api/v1/auth/phone/otp-verify', authLimiter);
+app.use('/api/v1/auth/phone/otp-request', otpLimiter);
+app.use('/api/v1/auth/phone/otp-verify', otpLimiter);
 app.use('/api/v1', apiLimiter);
 
 // Serve uploaded media statically (with nosniff security header)

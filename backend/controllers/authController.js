@@ -9,6 +9,7 @@ import { supabaseAdmin } from '../config/supabase.js';
 import {
   sendEmailVerificationEmail,
   sendPasswordResetEmail,
+  sendSmsOtp,
 } from '../services/notificationService.js';
 
 const hashToken = (rawToken) =>
@@ -17,7 +18,7 @@ const hashToken = (rawToken) =>
 const getClientBaseUrl = () =>
   (process.env.CLIENT_URL || 'https://hayroo-mocha.vercel.app').replace(/\/+$/, '');
 
-const SELF_REGISTRABLE_ROLES = ['CUSTOMER', 'SELLER'];
+const FIREBASE_REGISTRABLE_ROLES = ['CUSTOMER', 'SELLER'];
 
 // @desc    Request Phone OTP
 // @route   POST /api/v1/auth/phone/otp-request
@@ -28,12 +29,27 @@ export const requestPhoneOtp = asyncHandler(async (req, res) => {
   }
 
   const normalizedPhone = phoneNumber.trim();
-  const isProd = process.env.NODE_ENV === 'production';
-  const otp = isProd ? crypto.randomInt(100000, 999999).toString() : '582914';
+  const existingUser = await User.findOne({ phoneNumber: normalizedPhone });
+  if (existingUser?.isActive === false) {
+    return sendError(res, 403, 'Account is suspended. Please contact support.');
+  }
+  if (existingUser?.otpLockedUntil && new Date() < new Date(existingUser.otpLockedUntil)) {
+    return sendError(res, 429, 'Too many OTP attempts. Please try again later.');
+  }
+
+  const otp = crypto.randomInt(100000, 999999).toString();
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
 
-  const user = await User.findOne({ phoneNumber: normalizedPhone });
-  if (!user) {
+  const smsResult = await sendSmsOtp({ phoneNumber: normalizedPhone, otp });
+  if (!smsResult.sent && process.env.NODE_ENV === 'production') {
+    return sendError(
+      res,
+      503,
+      'SMS OTP delivery service is currently unavailable. Please sign in with Email or Google.'
+    );
+  }
+
+  if (!existingUser) {
     await User.create({
       fullName: `User ${normalizedPhone.slice(-4)}`,
       phoneNumber: normalizedPhone,
@@ -41,17 +57,20 @@ export const requestPhoneOtp = asyncHandler(async (req, res) => {
       isPhoneVerified: false,
       otpCode: otp,
       otpExpiresAt: expiresAt,
+      otpAttempts: 0,
+      otpLockedUntil: null,
     });
   } else {
-    user.otpCode = otp;
-    user.otpExpiresAt = expiresAt;
-    await user.save();
+    existingUser.otpCode = otp;
+    existingUser.otpExpiresAt = expiresAt;
+    existingUser.otpAttempts = 0;
+    existingUser.otpLockedUntil = null;
+    await existingUser.save();
   }
 
   return sendResponse(res, 200, '6-digit OTP sent successfully via SMS', {
     message: 'OTP sent to ' + normalizedPhone,
     expiresInSeconds: 300,
-    testOtpHint: !isProd ? otp : undefined,
   });
 });
 
@@ -70,20 +89,31 @@ export const verifyPhoneOtp = asyncHandler(async (req, res) => {
   if (user.isActive === false) {
     return sendError(res, 403, 'Account is suspended. Please contact support.');
   }
+  if (user.otpLockedUntil && new Date() < new Date(user.otpLockedUntil)) {
+    return sendError(res, 429, 'Too many invalid OTP attempts. Please try again later.');
+  }
 
-  if (user.otpExpiresAt && new Date() > new Date(user.otpExpiresAt)) {
+  if (!user.otpCode || !user.otpExpiresAt || new Date() > new Date(user.otpExpiresAt)) {
     return sendError(res, 400, 'OTP code has expired. Please request a new code.');
   }
 
-  const isProd = process.env.NODE_ENV === 'production';
-  const isMatch = user.otpCode === String(otp) || (!isProd && (otp === '582914' || otp === '123456'));
+  const isMatch = String(user.otpCode) === String(otp).trim();
   if (!isMatch) {
+    user.otpAttempts = Number(user.otpAttempts || 0) + 1;
+    if (user.otpAttempts >= 5) {
+      user.otpLockedUntil = new Date(Date.now() + 15 * 60 * 1000);
+      await user.save();
+      return sendError(res, 429, 'Too many invalid OTP attempts. Account temporarily locked for 15 minutes.');
+    }
+    await user.save();
     return sendError(res, 400, 'Invalid or expired OTP code');
   }
 
   user.isPhoneVerified = true;
   user.otpCode = null;
   user.otpExpiresAt = null;
+  user.otpAttempts = 0;
+  user.otpLockedUntil = null;
   await user.save();
 
   const { accessToken, refreshToken, user: userPayload } = generateTokens(user);
@@ -96,15 +126,15 @@ export const verifyPhoneOtp = asyncHandler(async (req, res) => {
   });
 });
 
-// @desc    Register a new user with email & password
+// @desc    Register a new user with email & password (always starts as CUSTOMER)
 // @route   POST /api/v1/auth/register
 export const register = asyncHandler(async (req, res) => {
-  const { name, fullName, email, password, phone, phoneNumber, role } = req.body;
+  const { name, fullName, email, password, phone, phoneNumber } = req.body;
   const targetEmail = (email || '').toLowerCase().trim();
   const targetPhone = (phoneNumber || phone || `+919876${crypto.randomInt(100000, 999999)}`).trim();
 
-  if (!password || String(password).length < 6) {
-    return sendError(res, 400, 'Please provide a password of at least 6 characters');
+  if (!password || String(password).length < 8) {
+    return sendError(res, 400, 'Please provide a password of at least 8 characters');
   }
 
   if (targetEmail) {
@@ -114,8 +144,7 @@ export const register = asyncHandler(async (req, res) => {
     }
   }
 
-  const userRole = (role || 'CUSTOMER').toUpperCase();
-  const finalRole = SELF_REGISTRABLE_ROLES.includes(userRole) ? userRole : 'CUSTOMER';
+  const finalRole = 'CUSTOMER';
 
   const user = new User({
     fullName: fullName || name || 'Shopper',
@@ -365,7 +394,7 @@ export const firebaseLogin = asyncHandler(async (req, res) => {
     const actualPhone = phone_number || inputPhone;
     const userEmail = (email || inputEmail || '').toLowerCase().trim();
     const desiredRole = (targetRole || decoded.role || 'CUSTOMER').toUpperCase();
-    const finalRole = SELF_REGISTRABLE_ROLES.includes(desiredRole) ? desiredRole : 'CUSTOMER';
+    const finalRole = FIREBASE_REGISTRABLE_ROLES.includes(desiredRole) ? desiredRole : 'CUSTOMER';
 
     // 2. Lookup existing user by firebaseUid, email, or actual phone
     const searchConditions = [{ firebaseUid: uid }];
@@ -387,8 +416,9 @@ export const firebaseLogin = asyncHandler(async (req, res) => {
 
       await user.save();
 
-      // If registered as SELLER, initialize a draft SellerProfile
+      // If registered as SELLER, initialize a pending SellerProfile
       if (finalRole === 'SELLER') {
+        const userPhone = generatedPhone;
         const sellerProfile = await SellerProfile.create({
           userId: user._id,
           businessName: `${user.fullName}'s Enterprise`,
@@ -396,6 +426,7 @@ export const firebaseLogin = asyncHandler(async (req, res) => {
           businessEmail: userEmail || `seller-${uid.slice(0, 6)}@apexbazaar.com`,
           businessPhone: userPhone,
           commissionPercent: 10.0,
+          isApproved: false,
         });
         user.sellerProfileId = sellerProfile._id;
         await user.save();

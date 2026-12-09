@@ -5,6 +5,45 @@ import Product from '../models/Product.js';
 import Order from '../models/Order.js';
 import User from '../models/User.js';
 import { sendOrderShippedEmail } from '../services/notificationService.js';
+import { generateTokens, setAuthCookies } from '../utils/jwt.js';
+
+// @desc    Apply to become a merchant/seller (Authenticated CUSTOMER onboarding)
+// @route   POST /api/v1/seller/apply
+export const applyToBecomeSeller = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.user._id);
+  if (!user) return sendError(res, 404, 'User not found');
+
+  let profile = await SellerProfile.findOne({ userId: user._id });
+  if (!profile) {
+    const businessName =
+      (req.body?.businessName && String(req.body.businessName).trim()) ||
+      `${user.fullName}'s Store`;
+    profile = await SellerProfile.create({
+      userId: user._id,
+      businessName,
+      businessEmail: req.body?.businessEmail || user.email || `seller-${user._id.toString().slice(-6)}@hayroo.store`,
+      businessPhone: req.body?.businessPhone || user.phoneNumber,
+      storeSlug: `store-${user._id.toString().slice(-6)}-${Date.now().toString().slice(-4)}`,
+      storeDescription: req.body?.storeDescription || '',
+      isApproved: false,
+    });
+  }
+
+  if (user.role === 'CUSTOMER') {
+    user.role = 'SELLER';
+  }
+  user.sellerProfileId = profile._id;
+  await user.save();
+
+  const { accessToken, refreshToken, user: userPayload } = generateTokens(user);
+  setAuthCookies(res, accessToken, refreshToken);
+
+  return sendResponse(res, 201, 'Seller onboarding initiated. Complete KYC to publish products.', {
+    user: userPayload,
+    sellerProfile: profile,
+    accessToken,
+  });
+});
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
 

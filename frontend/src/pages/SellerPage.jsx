@@ -49,6 +49,7 @@ export default function SellerPage() {
   const [ledgerData, setLedgerData] = useState({ currentBalance: 0, unsettledEscrowBalance: 0, ledgerEntries: [] });
   const [kycData, setKycData] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [isApplyingSeller, setIsApplyingSeller] = useState(false);
 
   // Catalog search & filter state
   const [catalogSearch, setCatalogSearch] = useState('');
@@ -301,6 +302,23 @@ export default function SellerPage() {
     );
   }
 
+  const handleApplyAsSeller = async () => {
+    setIsApplyingSeller(true);
+    try {
+      const res = await apiClient.post('/seller/apply', {});
+      const nextToken = res.data?.data?.accessToken;
+      if (nextToken) {
+        localStorage.setItem('apexbazaar_token', nextToken);
+      }
+      await useAuthStore.getState().fetchUser();
+      toast.success('Seller account created! Complete KYC below to start selling.');
+    } catch {
+      // handled by axios interceptor
+    } finally {
+      setIsApplyingSeller(false);
+    }
+  };
+
   if (!user || !isAuthorizedSeller) {
     return (
       <div className="max-w-md mx-auto my-20 p-8 card text-center space-y-4">
@@ -313,15 +331,24 @@ export default function SellerPage() {
         <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
           {!user
             ? 'Please sign in with an authorized Seller or Admin account to view merchant orders, catalog listings, and escrow ledgers.'
-            : `Your current account role (${userRole}) does not have seller access. Sign in with a Seller account to manage a storefront.`}
+            : `Your current account role (${userRole}) does not have seller access yet. Apply below to open your verified merchant storefront.`}
         </p>
-        {!user && (
+        {!user ? (
           <button
             type="button"
             onClick={() => setAuthModal(true, 'login')}
             className="btn-primary w-full"
           >
             Sign In to Seller Portal
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={isApplyingSeller}
+            onClick={handleApplyAsSeller}
+            className="btn-primary w-full"
+          >
+            {isApplyingSeller ? 'Setting up store...' : 'Become a Hayroo Seller'}
           </button>
         )}
       </div>
