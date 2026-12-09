@@ -13,6 +13,8 @@ const cartSchema = new mongoose.Schema(
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', unique: true, sparse: true },
     guestSessionId: { type: String, index: true },
     items: [cartItemSchema],
+    couponCode: { type: String, default: null },
+    discountAmount: { type: Number, default: 0 },
     coupon: {
       code: String,
       discountPercent: Number,

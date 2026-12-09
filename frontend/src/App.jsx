@@ -25,6 +25,7 @@ const ProductsPage = lazy(() => import('./pages/ProductsPage'));
 const ProductDetailPage = lazy(() => import('./pages/ProductDetailPage'));
 const CartPage = lazy(() => import('./pages/CartPage'));
 const CheckoutPage = lazy(() => import('./pages/CheckoutPage'));
+const OrderConfirmationPage = lazy(() => import('./pages/OrderConfirmationPage'));
 const AccountPage = lazy(() => import('./pages/AccountPage'));
 const SellerPage = lazy(() => import('./pages/SellerPage'));
 const DeliveryPage = lazy(() => import('./pages/DeliveryPage'));
@@ -145,6 +146,7 @@ export default function App() {
               <Route path="/product/:idOrSlug" element={<ProductDetailPage />} />
               <Route path="/cart" element={<CartPage />} />
               <Route path="/checkout" element={<CheckoutPage />} />
+              <Route path="/order-confirmation/:orderId" element={<OrderConfirmationPage />} />
               <Route path="/account" element={<AccountPage />} />
               <Route path="/seller" element={<SellerPage />} />
               <Route path="/delivery" element={<DeliveryPage />} />

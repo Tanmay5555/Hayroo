@@ -1,17 +1,13 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   MapPin,
   Truck,
   CreditCard,
-  CheckCircle2,
   Lock,
   ArrowRight,
   ArrowLeft,
-  Printer,
   ShoppingBag,
-  Clock,
-  ShieldCheck,
   AlertCircle,
 } from 'lucide-react';
 import { useForm } from 'react-hook-form';
@@ -50,6 +46,7 @@ const loadRazorpaySdk = () => {
 };
 
 export default function CheckoutPage() {
+  const navigate = useNavigate();
   useSeo({
     title: 'Secure Checkout',
     description: 'Complete your Hayroo order with fast delivery, secure payment, and 1-year product warranty.',
@@ -59,6 +56,7 @@ export default function CheckoutPage() {
   const { user, setAuthModal } = useAuthStore();
   const {
     cartItems,
+    appliedCoupon,
     getSubtotal,
     getDiscountAmount,
     getShippingFee,
@@ -68,7 +66,6 @@ export default function CheckoutPage() {
 
   const [paymentMethod, setPaymentMethod] = useState('COD'); // 'COD' | 'Razorpay'
   const [isProcessing, setIsProcessing] = useState(false);
-  const [confirmedOrder, setConfirmedOrder] = useState(null);
   const [pendingOnlineOrder, setPendingOnlineOrder] = useState(null);
   const [paymentFailureMsg, setPaymentFailureMsg] = useState('');
   const [isConfirmOrderModalOpen, setIsConfirmOrderModalOpen] = useState(false);
@@ -151,11 +148,14 @@ export default function CheckoutPage() {
           const verifiedOrder = verifyRes.data?.data?.order || { ...orderRecord, paymentStatus: 'Paid' };
           setPendingOnlineOrder(null);
           setPaymentFailureMsg('');
-          setConfirmedOrder(verifiedOrder);
           trackPurchase(verifiedOrder);
           clearUtmParameters();
           clearCart();
           toast.success(`Payment verified! Order #${verifiedOrder.orderId} confirmed.`);
+          navigate(`/order-confirmation/${verifiedOrder.orderId}`, {
+            state: { order: verifiedOrder },
+            replace: true,
+          });
         } catch (err) {
           const msg = err.response?.data?.message || 'Payment verification failed. Please retry payment.';
           setPaymentFailureMsg(msg);
@@ -219,6 +219,7 @@ export default function CheckoutPage() {
           items: cartItems,
           shippingAddress,
           paymentMethod,
+          couponCode: appliedCoupon?.code || undefined,
           discountAmount: discount,
           utmData,
         },
@@ -247,7 +248,6 @@ export default function CheckoutPage() {
         return;
       }
 
-      setConfirmedOrder(createdOrder);
       trackPurchase(createdOrder);
       clearUtmParameters();
       clearCart();
@@ -257,6 +257,10 @@ export default function CheckoutPage() {
           : `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
       );
       toast.success(`Order #${createdOrder.orderId} booked successfully!`);
+      navigate(`/order-confirmation/${createdOrder.orderId}`, {
+        state: { order: createdOrder },
+        replace: true,
+      });
     } catch {
       toast.error('Unable to place order. Please review your details and try again.');
     } finally {
@@ -267,7 +271,7 @@ export default function CheckoutPage() {
   };
 
   // Empty cart fallback
-  if (cartItems.length === 0 && !confirmedOrder && !pendingOnlineOrder) {
+  if (cartItems.length === 0 && !pendingOnlineOrder) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
         <h2 className="text-2xl font-bold font-heading text-[var(--color-text)]">
@@ -284,7 +288,7 @@ export default function CheckoutPage() {
   }
 
   // Pending / Failed Online Payment Retry State (reuses the same pending order)
-  if (pendingOnlineOrder && !confirmedOrder) {
+  if (pendingOnlineOrder) {
     return (
       <div className="max-w-xl mx-auto px-4 py-16">
         <div className="card p-6 sm:p-8 bg-[var(--color-card)] border-[var(--color-border)] space-y-5 text-center">
@@ -318,163 +322,6 @@ export default function CheckoutPage() {
             </Link>
           </div>
         </div>
-      </div>
-    );
-  }
-
-  // Order Confirmation State & Print Invoice View
-  if (confirmedOrder) {
-    return (
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8 print:p-0 print:m-0">
-        
-        {/* Printable Order Confirmation Card */}
-        <div className="card p-6 sm:p-8 bg-[var(--color-card)] border-[var(--color-border)] space-y-6 print:border-none print:shadow-none">
-          
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[var(--color-border)] pb-6">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-md bg-[var(--color-primary)] text-[var(--color-primary-text)] flex items-center justify-center font-bold text-lg shrink-0 print:border">
-                H
-              </div>
-              <div>
-                <h1 className="text-xl font-bold font-heading text-[var(--color-text)]">
-                  Hayroo Order Invoice
-                </h1>
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  Order ID: <span className="font-mono font-bold text-[var(--color-text)]">#{confirmedOrder.orderId}</span>
-                </p>
-              </div>
-            </div>
-
-            <div className="text-left sm:text-right print:hidden">
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="btn-secondary btn-sm inline-flex items-center gap-1.5"
-                title="Print Invoice / Summary"
-              >
-                <Printer className="w-4 h-4" /> Print Invoice
-              </button>
-            </div>
-          </div>
-
-          {/* Success Banner */}
-          <div className="p-4 rounded-md bg-[var(--color-success-bg)] border border-[var(--color-border)] flex items-center gap-3 print:bg-white print:border-gray-300">
-            <CheckCircle2 className="w-5 h-5 text-[var(--color-success)] shrink-0" aria-hidden="true" />
-            <div className="text-xs">
-              <h2 className="font-bold text-[var(--color-text)] text-sm">
-                Thank you! Your order is confirmed.
-              </h2>
-              <p className="text-[var(--color-text-muted)]">
-                We have received your order. A dispatch confirmation will be sent via SMS and Email.
-              </p>
-            </div>
-          </div>
-
-          {/* Details Grid */}
-          <div className="grid sm:grid-cols-2 gap-4 text-xs text-[var(--color-text-muted)]">
-            <div className="card p-4 bg-[var(--color-bg-subtle)] space-y-1.5">
-              <span className="font-bold uppercase tracking-wider text-[var(--color-text)] block">
-                Shipping Address
-              </span>
-              <p className="font-semibold text-[var(--color-text)]">{confirmedOrder.shippingAddress?.fullName}</p>
-              <p>{confirmedOrder.shippingAddress?.street}</p>
-              <p>{confirmedOrder.shippingAddress?.city}, {confirmedOrder.shippingAddress?.state} - {confirmedOrder.shippingAddress?.pincode}</p>
-              <p>Phone: {confirmedOrder.shippingAddress?.phone}</p>
-            </div>
-
-            <div className="card p-4 bg-[var(--color-bg-subtle)] space-y-1.5">
-              <span className="font-bold uppercase tracking-wider text-[var(--color-text)] block">
-                Payment & Fulfillment
-              </span>
-              <p>Payment Method: <strong className="text-[var(--color-text)]">{confirmedOrder.paymentMethod}</strong></p>
-              <p>Payment Status: <strong className="text-[var(--color-primary)]">{confirmedOrder.paymentStatus}</strong></p>
-              <p>Estimated Delivery: <strong className="text-[var(--color-text)]">{confirmedOrder.deliveryDate || 'Within 3 to 5 business days'}</strong></p>
-              <p>Date: {new Date().toLocaleDateString('en-IN')}</p>
-            </div>
-          </div>
-
-          {/* Items Summary Table */}
-          <div className="space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[var(--color-text)]">
-              Items Ordered ({confirmedOrder.items?.length || 0})
-            </h3>
-            <div className="border border-[var(--color-border)] rounded-md divide-y divide-[var(--color-border)]">
-              {(confirmedOrder.items || []).map((item, idx) => {
-                const prod = item.product || item;
-                return (
-                  <div key={idx} className="p-3 flex items-center justify-between text-xs">
-                    <div>
-                      <p className="font-bold text-[var(--color-text)]">{prod.title}</p>
-                      <p className="text-[11px] text-[var(--color-text-subtle)]">Qty: {item.quantity || 1}</p>
-                    </div>
-                    <span className="font-semibold text-[var(--color-text)]">
-                      ₹{((prod.price || 0) * (item.quantity || 1)).toLocaleString('en-IN')}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Multi-Vendor Sub-Orders Breakdown */}
-          {confirmedOrder.subOrders && confirmedOrder.subOrders.length > 0 && (
-            <div className="space-y-3 pt-2">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                Multi-Vendor Sub-Orders ({confirmedOrder.subOrders.length})
-              </h3>
-              <div className="space-y-2">
-                {confirmedOrder.subOrders.map((so, idx) => (
-                  <div
-                    key={idx}
-                    className="p-3.5 bg-[var(--color-bg-subtle)] rounded-md border border-[var(--color-border)] text-xs flex justify-between items-center gap-3"
-                  >
-                    <div className="space-y-1">
-                      <p className="font-semibold text-[var(--color-text)] font-mono">
-                        #{so.subOrderNumber}
-                      </p>
-                      <p className="text-[11px] text-[var(--color-text-muted)]">
-                        Seller: {so.sellerBusinessName}
-                      </p>
-                      <span className="inline-block text-[10px] font-medium text-[var(--color-primary)] bg-[var(--color-primary-light)] border border-[var(--color-border)] px-1.5 py-0.5 rounded">
-                        Escrow: {so.escrowStatus || 'HELD'} (T+7 release)
-                      </span>
-                    </div>
-                    <div className="text-right tabular-nums">
-                      <span className="font-semibold text-[var(--color-text)]">
-                        ₹{so.subtotal?.toLocaleString('en-IN')}
-                      </span>
-                      <p className="text-[10px] text-[var(--color-text-subtle)] mt-0.5 font-mono">
-                        AWB: {so.shipment?.trackingNumber || 'Pending Label'}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Totals Summary */}
-          <div className="pt-2 border-t border-[var(--color-border)] space-y-1.5 text-xs text-[var(--color-text-muted)] text-right">
-            <div>Subtotal: ₹{subtotal.toLocaleString('en-IN')}</div>
-            {discount > 0 && <div className="text-[var(--color-primary)] font-semibold">Discount: -₹{discount.toLocaleString('en-IN')}</div>}
-            <div>Shipping: {shipping === 0 ? 'FREE' : `₹${shipping}`}</div>
-            <div className="text-base font-bold text-[var(--color-text)] pt-1">
-              Grand Total: <span className="text-[var(--color-primary)]">₹{confirmedOrder.grandTotal ? confirmedOrder.grandTotal.toLocaleString('en-IN') : grandTotal.toLocaleString('en-IN')}</span>
-            </div>
-          </div>
-
-        </div>
-
-        {/* Action Controls (Hidden on Print) */}
-        <div className="flex flex-wrap items-center justify-center gap-4 print:hidden">
-          <Link to="/account" className="btn-primary btn-sm">
-            Track My Order Status
-          </Link>
-          <Link to="/products" className="btn-secondary btn-sm">
-            Continue Shopping
-          </Link>
-        </div>
-
       </div>
     );
   }
