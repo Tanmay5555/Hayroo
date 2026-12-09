@@ -19,10 +19,42 @@ const isTest = process.env.NODE_ENV === 'test';
 // Trust reverse proxy (Nginx, Render, Cloudflare) for accurate IP rate limiting
 app.set('trust proxy', 1);
 
-// Security HTTP Headers
+// Security HTTP Headers (Helmet CSP starts in report-only mode)
 app.use(
   helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      reportOnly: true,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: [
+          "'self'",
+          "'unsafe-inline'",
+          'https://checkout.razorpay.com',
+          'https://apis.google.com',
+          'https://www.googletagmanager.com',
+        ],
+        styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        fontSrc: ["'self'", 'data:', 'https://fonts.gstatic.com'],
+        imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+        connectSrc: [
+          "'self'",
+          'https://api.razorpay.com',
+          'https://lumberjack.razorpay.com',
+          'https://*.googleapis.com',
+          'https://*.firebaseio.com',
+          'https://*.supabase.co',
+        ],
+        frameSrc: [
+          "'self'",
+          'https://api.razorpay.com',
+          'https://checkout.razorpay.com',
+          'https://*.firebaseapp.com',
+          'https://accounts.google.com',
+        ],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+      },
+    },
     crossOriginResourcePolicy: { policy: 'cross-origin' },
   })
 );
@@ -163,12 +195,34 @@ const otpLimiter = rateLimit({
   message: { success: false, message: 'Too many OTP requests. Please wait 15 minutes.' },
 });
 
+const couponLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => isTest,
+  message: { success: false, message: 'Too many coupon attempts. Please wait a few minutes.' },
+});
+
+const checkoutLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => isTest,
+  message: { success: false, message: 'Too many checkout attempts. Please wait a few minutes.' },
+});
+
 app.use('/api/v1/auth/login', authLimiter);
 app.use('/api/v1/auth/register', authLimiter);
 app.use('/api/v1/auth/forgot-password', otpLimiter);
 app.use('/api/v1/auth/reset-password', authLimiter);
 app.use('/api/v1/auth/phone/otp-request', otpLimiter);
 app.use('/api/v1/auth/phone/otp-verify', otpLimiter);
+app.use('/api/v1/coupons/apply', couponLimiter);
+app.use('/api/v1/orders/confirm', checkoutLimiter);
+app.use('/api/v1/orders/create-payment-intent', checkoutLimiter);
+app.use('/api/v1/orders', checkoutLimiter);
 app.use('/api/v1', apiLimiter);
 
 // Serve uploaded media statically (with nosniff security header)

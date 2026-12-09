@@ -496,7 +496,12 @@ export const confirmOrder = asyncHandler(async (req, res) => {
       }
     }
 
-    return sendError(res, err.statusCode || 500, err.message || 'Unable to place order');
+    const errStatus = err.statusCode || 500;
+    const safeMsg =
+      errStatus >= 500 && process.env.NODE_ENV === 'production'
+        ? 'Unable to place order right now'
+        : err.message || 'Unable to place order';
+    return sendError(res, errStatus, safeMsg);
   }
 });
 
