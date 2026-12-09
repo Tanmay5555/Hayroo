@@ -11,6 +11,7 @@ import {
   forgotPassword,
   resetPassword,
   verifyEmail,
+  getCsrfToken,
 } from '../controllers/authController.js';
 import { authenticate } from '../middleware/authMiddleware.js';
 
@@ -26,6 +27,7 @@ router.post('/reset-password', resetPassword);
 router.post('/verify-email', verifyEmail);
 router.post('/refresh', refreshToken);
 router.post('/logout', logout);
+router.get('/csrf-token', getCsrfToken);
 router.get('/me', authenticate, getMe);
 
 export default router;

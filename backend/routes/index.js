@@ -18,6 +18,7 @@ import { searchProducts, autocomplete } from '../controllers/productController.j
 import { getSiteTheme } from '../controllers/themeController.js';
 import { upload } from '../middleware/uploadMiddleware.js';
 import { authenticate } from '../middleware/authMiddleware.js';
+import { uploadMediaBuffer } from '../services/mediaStorageService.js';
 
 const router = express.Router();
 
@@ -44,17 +45,21 @@ router.get('/theme', getSiteTheme);
 router.get('/search/autocomplete', autocomplete);
 router.get('/search', searchProducts);
 
-// Image Upload Endpoint (Authenticated)
-router.post('/upload', authenticate, upload.single('image'), (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ success: false, message: 'Please upload an image file (JPEG, PNG, WebP)' });
+// Image Upload Endpoint (Authenticated, memory-buffered with cloud storage adapter)
+router.post('/upload', authenticate, upload.single('image'), async (req, res, next) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'Please upload an image file (JPEG, PNG, WebP)' });
+    }
+    const result = await uploadMediaBuffer(req.file);
+    return res.status(200).json({
+      success: true,
+      message: 'Image uploaded successfully',
+      data: result,
+    });
+  } catch (err) {
+    return next(err);
   }
-  const fileUrl = `/uploads/${req.file.filename}`;
-  res.status(200).json({
-    success: true,
-    message: 'Image uploaded successfully',
-    data: { url: fileUrl, filename: req.file.filename },
-  });
 });
 
 export default router;

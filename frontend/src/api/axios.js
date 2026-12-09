@@ -15,10 +15,31 @@ const apiClient = axios.create({
 export const getStoredToken = () =>
   localStorage.getItem('apexbazaar_token') || localStorage.getItem('hayroo_token');
 
+let cachedCsrfToken = null;
+
+const getCsrfTokenValue = () => {
+  if (cachedCsrfToken) return cachedCsrfToken;
+  if (typeof document !== 'undefined') {
+    const match = document.cookie.match(/(?:^|;\s*)csrfToken=([^;]+)/);
+    if (match) return decodeURIComponent(match[1]);
+  }
+  return localStorage.getItem('hayroo_csrf_token') || '';
+};
+
+const persistCsrfToken = (headers) => {
+  const token = headers?.['x-csrf-token'];
+  if (token) {
+    cachedCsrfToken = token;
+    localStorage.setItem('hayroo_csrf_token', token);
+  }
+};
+
 export const clearStoredSession = () => {
+  cachedCsrfToken = null;
   localStorage.removeItem('apexbazaar_token');
   localStorage.removeItem('hayroo_token');
   localStorage.removeItem('hayroo_has_session');
+  localStorage.removeItem('hayroo_csrf_token');
 };
 
 const hasActiveSessionHint = () =>
@@ -29,9 +50,19 @@ let refreshInFlightPromise = null;
 
 const refreshAccessTokenWithMutex = () => {
   if (!refreshInFlightPromise) {
+    const csrfToken = getCsrfTokenValue();
     refreshInFlightPromise = axios
-      .post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true, timeout: 10000 })
+      .post(
+        `${API_BASE_URL}/auth/refresh`,
+        {},
+        {
+          withCredentials: true,
+          timeout: 10000,
+          headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {},
+        }
+      )
       .then((res) => {
+        persistCsrfToken(res.headers);
         const newToken = res.data?.data?.accessToken || res.data?.data?.token;
         if (newToken) {
           localStorage.setItem('apexbazaar_token', newToken);
@@ -59,6 +90,13 @@ apiClient.interceptors.request.use(
       localStorage.setItem('hayroo_guest_session_id', guestSessionId);
     }
     config.headers['X-Guest-Session-Id'] = guestSessionId;
+    const method = (config.method || 'GET').toUpperCase();
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(method)) {
+      const csrfToken = getCsrfTokenValue();
+      if (csrfToken) {
+        config.headers['X-CSRF-Token'] = csrfToken;
+      }
+    }
     return config;
   },
   (error) => Promise.reject(error)
@@ -66,7 +104,10 @@ apiClient.interceptors.request.use(
 
 // Response Interceptor: Shared-mutex token refresh & deduplicated error reporting
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    persistCsrfToken(response.headers);
+    return response;
+  },
   async (error) => {
     const originalRequest = error.config || {};
 
