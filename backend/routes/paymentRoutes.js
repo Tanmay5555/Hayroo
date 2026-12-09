@@ -1,11 +1,18 @@
 import express from 'express';
-import { createPaymentOrder, verifyPayment } from '../controllers/paymentController.js';
+import {
+  createPaymentOrder,
+  verifyPayment,
+  handleRazorpayWebhook,
+} from '../controllers/paymentController.js';
 import { authenticate } from '../middleware/authMiddleware.js';
 
 const router = express.Router();
 
-router.use(authenticate);
+// Public webhook verified via X-Razorpay-Signature HMAC
+router.post('/razorpay/webhook', handleRazorpayWebhook);
 
+// Authenticated customer payment endpoints
+router.use(authenticate);
 router.post('/razorpay/create-order', createPaymentOrder);
 router.post('/razorpay/verify', verifyPayment);
 

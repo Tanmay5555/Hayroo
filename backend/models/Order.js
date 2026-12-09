@@ -42,6 +42,7 @@ const subOrderSchema = new mongoose.Schema({
     enum: ['HELD', 'RELEASE_ELIGIBLE', 'RELEASED', 'DEBITED_REFUND', 'DISPUTED'],
     default: 'HELD',
   },
+  escrowCredited: { type: Boolean, default: false },
   escrowReleaseDate: { type: Date },
   deliveredAt: { type: Date },
   // Shipment & logistics details
@@ -84,6 +85,7 @@ const orderSchema = new mongoose.Schema(
     },
     razorpayOrderId: { type: String },
     razorpayPaymentId: { type: String },
+    paymentExpiresAt: { type: Date },
     subtotal: { type: Number, required: true },
     discountAmount: { type: Number, default: 0 },
     shippingFee: { type: Number, default: 0 },
@@ -110,5 +112,11 @@ orderSchema.index({ user: 1, createdAt: -1 });
 orderSchema.index({ 'subOrders.sellerId': 1, createdAt: -1 });
 orderSchema.index({ 'subOrders.status': 1 });
 orderSchema.index({ paymentStatus: 1, createdAt: -1 });
+orderSchema.index(
+  { razorpayPaymentId: 1 },
+  { unique: true, partialFilterExpression: { razorpayPaymentId: { $type: 'string' } } }
+);
+orderSchema.index({ razorpayOrderId: 1 });
+orderSchema.index({ paymentStatus: 1, paymentExpiresAt: 1 });
 
 export default mongoose.models.Order || mongoose.model('Order', orderSchema);

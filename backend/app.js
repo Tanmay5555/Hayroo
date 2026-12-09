@@ -99,8 +99,15 @@ if (!isTest) {
   );
 }
 
-// Body parsing with bounded limits
-app.use(express.json({ limit: '1mb' }));
+// Body parsing with bounded limits & rawBody capture for webhook HMAC verification
+app.use(
+  express.json({
+    limit: '1mb',
+    verify: (req, res, buf) => {
+      req.rawBody = buf;
+    },
+  })
+);
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(cookieParser());
 

@@ -35,6 +35,20 @@ const addressSchema = z.object({
   pincode: z.string().regex(/^[0-9]{6}$/, 'Enter a valid 6-digit postal pincode'),
 });
 
+const loadRazorpaySdk = () => {
+  if (typeof window !== 'undefined' && typeof window.Razorpay === 'function') {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+};
+
 export default function CheckoutPage() {
   useSeo({
     title: 'Secure Checkout',
@@ -55,6 +69,8 @@ export default function CheckoutPage() {
   const [paymentMethod, setPaymentMethod] = useState('COD'); // 'COD' | 'Razorpay'
   const [isProcessing, setIsProcessing] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState(null);
+  const [pendingOnlineOrder, setPendingOnlineOrder] = useState(null);
+  const [paymentFailureMsg, setPaymentFailureMsg] = useState('');
   const [isConfirmOrderModalOpen, setIsConfirmOrderModalOpen] = useState(false);
 
   const subtotal = getSubtotal();
@@ -98,42 +114,142 @@ export default function CheckoutPage() {
     setIsConfirmOrderModalOpen(true);
   };
 
-  // Execution after user confirms in the modal
-  const executeOrderPlacement = async () => {
-    setIsConfirmOrderModalOpen(false);
+  const openRazorpayCheckout = async (orderRecord, gatewayOrder, publicKey, shippingAddress) => {
+    const sdkReady = await loadRazorpaySdk();
+    if (!sdkReady || typeof window.Razorpay !== 'function') {
+      setPaymentFailureMsg('Unable to load Razorpay Checkout SDK. Check your connection and click Retry Payment.');
+      setIsProcessing(false);
+      return;
+    }
+
+    const rzp = new window.Razorpay({
+      key: publicKey,
+      amount: gatewayOrder.amount,
+      currency: gatewayOrder.currency || 'INR',
+      name: 'Hayroo Marketplace',
+      description: `Order #${orderRecord.orderId}`,
+      order_id: gatewayOrder.id || gatewayOrder.orderId,
+      prefill: {
+        name: shippingAddress?.fullName || user?.fullName || '',
+        email: user?.email || '',
+        contact: shippingAddress?.phone || user?.phoneNumber || '',
+      },
+      handler: async (response) => {
+        setIsProcessing(true);
+        try {
+          const verifyRes = await apiClient.post('/payments/razorpay/verify', {
+            orderId: orderRecord._id,
+            razorpayOrderId: response.razorpay_order_id,
+            razorpayPaymentId: response.razorpay_payment_id,
+            razorpaySignature: response.razorpay_signature,
+          });
+          const verifiedOrder = verifyRes.data?.data?.order || { ...orderRecord, paymentStatus: 'Paid' };
+          setPendingOnlineOrder(null);
+          setPaymentFailureMsg('');
+          setConfirmedOrder(verifiedOrder);
+          trackPurchase(verifiedOrder);
+          clearUtmParameters();
+          clearCart();
+          toast.success(`Payment verified! Order #${verifiedOrder.orderId} confirmed.`);
+        } catch (err) {
+          const msg = err.response?.data?.message || 'Payment verification failed. Please retry payment.';
+          setPaymentFailureMsg(msg);
+          toast.error(msg);
+        } finally {
+          setIsProcessing(false);
+        }
+      },
+      modal: {
+        ondismiss: () => {
+          setPaymentFailureMsg('Payment window closed before completion. You can retry payment safely using the same order.');
+          setIsProcessing(false);
+        },
+      },
+    });
+
+    rzp.on('payment.failed', (resp) => {
+      const reason = resp?.error?.description || 'Payment declined by bank/gateway. Please retry.';
+      setPaymentFailureMsg(reason);
+      setIsProcessing(false);
+      toast.error(reason);
+    });
+
+    rzp.open();
+  };
+
+  const handleRetryPendingPayment = async () => {
+    if (!pendingOnlineOrder) return;
     setIsProcessing(true);
-    const shippingAddress = getValues();
-
+    setPaymentFailureMsg('');
     try {
-      if (paymentMethod !== 'COD') {
-        toast.error('Online payments are temporarily unavailable. Please use Cash on Delivery (COD).');
-        return;
-      }
-
-      // Cash on Delivery
-      const utmData = getUtmParameters();
-      const orderRes = await apiClient.post('/orders', {
-        items: cartItems,
-        shippingAddress,
-        paymentMethod: 'COD',
-        discountAmount: discount,
-        utmData,
+      const retryRes = await apiClient.post('/payments/razorpay/create-order', {
+        orderId: pendingOnlineOrder._id,
       });
-
-      setConfirmedOrder(orderRes.data.data);
-      trackPurchase(orderRes.data.data);
-      clearUtmParameters();
-      clearCart();
-      toast.success(`Order #${orderRes.data.data.orderId} booked successfully!`);
-    } catch {
-      toast.error('Unable to place order. Please review your details and try again.');
-    } finally {
+      const rzpData = retryRes.data.data;
+      await openRazorpayCheckout(
+        pendingOnlineOrder,
+        { id: rzpData.orderId, amount: rzpData.amount, currency: rzpData.currency },
+        rzpData.key,
+        getValues()
+      );
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Unable to re-initiate payment. Please try again.';
+      setPaymentFailureMsg(msg);
       setIsProcessing(false);
     }
   };
 
+  // Execution after user confirms in the modal
+  const executeOrderPlacement = async () => {
+    setIsConfirmOrderModalOpen(false);
+    setIsProcessing(true);
+    setPaymentFailureMsg('');
+    const shippingAddress = getValues();
+
+    try {
+      const utmData = getUtmParameters();
+      const orderRes = await apiClient.post('/orders', {
+        items: cartItems,
+        shippingAddress,
+        paymentMethod,
+        discountAmount: discount,
+        utmData,
+      });
+
+      const createdOrder = orderRes.data.data;
+
+      if (paymentMethod === 'Razorpay') {
+        setPendingOnlineOrder(createdOrder);
+        clearCart();
+        await openRazorpayCheckout(
+          createdOrder,
+          createdOrder.razorpayOrder || {
+            id: createdOrder.razorpayOrderId,
+            amount: Math.round(createdOrder.grandTotal * 100),
+            currency: 'INR',
+          },
+          createdOrder.razorpayKey || import.meta.env.VITE_RAZORPAY_KEY_ID || '',
+          shippingAddress
+        );
+        return;
+      }
+
+      setConfirmedOrder(createdOrder);
+      trackPurchase(createdOrder);
+      clearUtmParameters();
+      clearCart();
+      toast.success(`Order #${createdOrder.orderId} booked successfully!`);
+    } catch {
+      toast.error('Unable to place order. Please review your details and try again.');
+    } finally {
+      if (paymentMethod === 'COD') {
+        setIsProcessing(false);
+      }
+    }
+  };
+
   // Empty cart fallback
-  if (cartItems.length === 0 && !confirmedOrder) {
+  if (cartItems.length === 0 && !confirmedOrder && !pendingOnlineOrder) {
     return (
       <div className="max-w-xl mx-auto px-4 py-20 text-center space-y-4">
         <h2 className="text-2xl font-bold font-heading text-[var(--color-text)]">
@@ -145,6 +261,45 @@ export default function CheckoutPage() {
         <Link to="/products" className="btn-primary btn-sm inline-block">
           Return to Catalog
         </Link>
+      </div>
+    );
+  }
+
+  // Pending / Failed Online Payment Retry State (reuses the same pending order)
+  if (pendingOnlineOrder && !confirmedOrder) {
+    return (
+      <div className="max-w-xl mx-auto px-4 py-16">
+        <div className="card p-6 sm:p-8 bg-[var(--color-card)] border-[var(--color-border)] space-y-5 text-center">
+          <div className="w-12 h-12 rounded-full bg-[var(--color-warning-bg)] text-[var(--color-warning)] flex items-center justify-center mx-auto">
+            <AlertCircle className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h1 className="text-lg font-bold text-[var(--color-text)]">
+              Complete Payment for Order #{pendingOnlineOrder.orderId}
+            </h1>
+            <p className="text-xs text-[var(--color-text-muted)]">
+              Amount Payable: <strong className="text-[var(--color-text)]">₹{Number(pendingOnlineOrder.grandTotal || 0).toLocaleString('en-IN')}</strong>
+            </p>
+          </div>
+          {paymentFailureMsg && (
+            <div className="p-3 rounded bg-[var(--color-danger-bg)] text-[var(--color-danger)] text-xs font-medium">
+              {paymentFailureMsg}
+            </div>
+          )}
+          <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
+            <button
+              type="button"
+              disabled={isProcessing}
+              onClick={handleRetryPendingPayment}
+              className="btn-primary btn-sm"
+            >
+              {isProcessing ? 'Opening Razorpay...' : 'Retry Payment'}
+            </button>
+            <Link to="/account" className="btn-secondary btn-sm">
+              View Pending Order
+            </Link>
+          </div>
+        </div>
       </div>
     );
   }
@@ -447,32 +602,34 @@ export default function CheckoutPage() {
                 </span>
               </label>
 
-              {/* Online Payment (Temporarily disabled until live Razorpay verification completes) */}
+              {/* Online Payment (Razorpay / UPI / Cards) */}
               <label
-                aria-disabled="true"
-                className="card p-4 flex items-center justify-between cursor-not-allowed border border-[var(--color-border)] bg-[var(--color-bg-subtle)] opacity-60"
+                className={`card p-4 flex items-center justify-between cursor-pointer border transition-colors ${
+                  paymentMethod === 'Razorpay'
+                    ? 'border-[var(--color-primary)] bg-[var(--color-bg-subtle)]'
+                    : 'border-[var(--color-border)] bg-[var(--color-card)]'
+                }`}
               >
                 <div className="flex items-center gap-3">
                   <input
                     type="radio"
                     name="paymentOption"
                     value="Razorpay"
-                    checked={false}
-                    disabled
-                    onChange={() => {}}
+                    checked={paymentMethod === 'Razorpay'}
+                    onChange={() => setPaymentMethod('Razorpay')}
                     className="accent-[var(--color-primary)] w-4 h-4"
                   />
                   <div>
                     <span className="text-xs font-bold text-[var(--color-text)] block">
-                      Online Payment (UPI, Credit/Debit Cards, Net Banking)
+                      Razorpay Online Payment (UPI, Credit/Debit Cards, Net Banking)
                     </span>
                     <span className="text-[11px] text-[var(--color-text-muted)]">
-                      Temporarily unavailable during gateway upgrade — please use Cash on Delivery
+                      Instant verification via secure Razorpay checkout gateway
                     </span>
                   </div>
                 </div>
-                <div className="flex items-center gap-1 text-[10px] font-medium text-[var(--color-text-muted)] shrink-0">
-                  <Lock className="w-3 h-3" /> Paused
+                <div className="flex items-center gap-1 text-[10px] font-bold text-[var(--color-primary)] shrink-0">
+                  <Lock className="w-3 h-3" /> Secure
                 </div>
               </label>
             </div>

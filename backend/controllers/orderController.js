@@ -4,9 +4,10 @@ import Product from '../models/Product.js';
 import Cart from '../models/Cart.js';
 import Coupon from '../models/Coupon.js';
 import SellerProfile from '../models/SellerProfile.js';
-import SellerLedger from '../models/SellerLedger.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
+import { createRazorpayOrderService, getPublicRazorpayKey } from '../services/razorpayService.js';
+import { creditOrderEscrowIdempotently } from '../services/escrowService.js';
 
 const generateOrderNumber = () => {
   const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -170,17 +171,14 @@ export const confirmOrder = asyncHandler(async (req, res) => {
     items,
     shippingAddress,
     paymentMethod = 'COD',
-    gatewayOrderId,
-    gatewayPaymentId,
     couponCode,
   } = req.body;
 
-  // Phase 0 Containment: Reject unverified non-COD payment methods until gateway verification is implemented
-  if (paymentMethod !== 'COD') {
+  if (!['COD', 'Razorpay'].includes(paymentMethod)) {
     return sendError(
       res,
       400,
-      'Online payments are temporarily unavailable. Please select Cash on Delivery (COD).'
+      'Unsupported payment method. Please select COD or Razorpay.'
     );
   }
 
@@ -294,7 +292,7 @@ export const confirmOrder = asyncHandler(async (req, res) => {
 
   const escrowReleaseDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
   const isProd = process.env.NODE_ENV === 'production';
-  const ledgerPromises = [];
+  const isOnlinePayment = paymentMethod === 'Razorpay';
 
   const subOrders = Object.values(sellerGroups).map((part, index) => {
     const isIntrastate = (part.sellerState || '').toLowerCase() === finalAddress.state.toLowerCase();
@@ -308,28 +306,6 @@ export const confirmOrder = asyncHandler(async (req, res) => {
     const subOrderNum = `${masterOrderNumber}-S${index + 1}`;
     const deliveryOtp = isProd ? crypto.randomInt(1000, 9999).toString() : '4912';
 
-    if (part.sellerId) {
-      ledgerPromises.push(
-        SellerProfile.findByIdAndUpdate(
-          part.sellerId,
-          { $inc: { unsettledEscrowBalance: sellerNetPayout } },
-          { new: true }
-        ).then((prof) => {
-          if (prof) {
-            return SellerLedger.create({
-              sellerId: part.sellerId,
-              referenceType: 'ORDER_CREDIT',
-              referenceId: subOrderNum,
-              amount: sellerNetPayout,
-              balanceAfter: prof.unsettledEscrowBalance,
-              description: `Escrow hold for sub-order ${subOrderNum} (T+7 release)`,
-            });
-          }
-          return null;
-        })
-      );
-    }
-
     return {
       subOrderNumber: subOrderNum,
       sellerId: part.sellerId,
@@ -342,8 +318,9 @@ export const confirmOrder = asyncHandler(async (req, res) => {
       commissionPercent: part.commissionPercent,
       commissionAmount,
       sellerNetPayout,
-      status: 'CONFIRMED',
+      status: isOnlinePayment ? 'PENDING_CONFIRMATION' : 'CONFIRMED',
       escrowStatus: 'HELD',
+      escrowCredited: false,
       escrowReleaseDate,
       shipment: {
         carrierName: 'Delhivery Express',
@@ -354,10 +331,20 @@ export const confirmOrder = asyncHandler(async (req, res) => {
     };
   });
 
-  await Promise.all(ledgerPromises);
-
   const discountAmount = await computeVerifiedCouponDiscount(activeCouponCode, masterSubtotal);
   const grandTotal = Math.max(0, masterSubtotal + masterShipping - discountAmount);
+
+  let rzpOrder = null;
+  if (isOnlinePayment) {
+    try {
+      rzpOrder = await createRazorpayOrderService(grandTotal, 'INR', masterOrderNumber);
+    } catch (gwErr) {
+      for (const dec of decrementedStock) {
+        await Product.findByIdAndUpdate(dec.productId, { $inc: { stock: dec.quantity } });
+      }
+      return sendError(res, 502, `Payment gateway error: ${gwErr.message}`);
+    }
+  }
 
   const order = await Order.create({
     orderId: masterOrderNumber,
@@ -367,27 +354,44 @@ export const confirmOrder = asyncHandler(async (req, res) => {
     items: flattenedItems,
     paymentMethod,
     paymentStatus: 'Pending',
-    ...(gatewayOrderId ? { razorpayOrderId: gatewayOrderId } : {}),
-    ...(gatewayPaymentId ? { razorpayPaymentId: gatewayPaymentId } : {}),
+    ...(rzpOrder?.id ? { razorpayOrderId: rzpOrder.id } : {}),
+    ...(isOnlinePayment ? { paymentExpiresAt: new Date(Date.now() + 30 * 60 * 1000) } : {}),
     subtotal: masterSubtotal,
     discountAmount,
     shippingFee: masterShipping,
     taxAmount: Number(((masterSubtotal * 0.18) / 1.18).toFixed(2)),
     grandTotal,
-    orderStatus: 'Processing',
+    orderStatus: isOnlinePayment ? 'Order Placed' : 'Processing',
     trackingHistory: [
       {
-        status: 'Order Confirmed',
+        status: isOnlinePayment ? 'Awaiting Payment' : 'Order Confirmed',
         location: 'Bangalore Hub',
         timestamp: new Date(),
-        note: `Payment authorized via ${paymentMethod}. Decomposed into ${subOrders.length} vendor sub-orders.`,
+        note: isOnlinePayment
+          ? `Order initialized for Razorpay checkout. Decomposed into ${subOrders.length} vendor sub-orders.`
+          : `COD order confirmed. Decomposed into ${subOrders.length} vendor sub-orders.`,
       },
     ],
   });
 
+  if (!isOnlinePayment) {
+    await creditOrderEscrowIdempotently(order);
+  }
+
   await Cart.findOneAndUpdate({ user: req.user._id }, { items: [], discountAmount: 0, couponCode: null });
 
-  return sendResponse(res, 201, 'Order placed successfully', order);
+  const responsePayload = order.toObject();
+  if (rzpOrder) {
+    responsePayload.razorpayOrder = rzpOrder;
+    responsePayload.razorpayKey = getPublicRazorpayKey();
+  }
+
+  return sendResponse(
+    res,
+    201,
+    isOnlinePayment ? 'Pending order initialized for payment' : 'Order placed successfully',
+    responsePayload
+  );
 });
 
 // @desc    Get logged in user orders

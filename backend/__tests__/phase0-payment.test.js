@@ -82,7 +82,7 @@ describe('Phase 0 Security — Block Unverified Online Payments (BUG-01)', () =>
     await mongoose.connection.close();
   });
 
-  it('rejects POST /api/v1/orders with paymentMethod Razorpay to prevent unverified Paid orders', async () => {
+  it('never marks a newly created Razorpay order as Paid without verification', async () => {
     const res = await request(app)
       .post('/api/v1/orders')
       .set('Authorization', `Bearer ${customerToken}`)
@@ -91,12 +91,13 @@ describe('Phase 0 Security — Block Unverified Online Payments (BUG-01)', () =>
         paymentMethod: 'Razorpay',
       });
 
-    expect(res.statusCode).toEqual(400);
-    expect(res.body.success).toBe(false);
+    expect(res.statusCode).toEqual(201);
+    expect(res.body.data.paymentMethod).toBe('Razorpay');
+    expect(res.body.data.paymentStatus).toBe('Pending');
   });
 
-  it('rejects POST /api/v1/orders/confirm with Card/UPI/Stripe non-COD methods', async () => {
-    for (const method of ['Razorpay', 'Card', 'UPI', 'Stripe']) {
+  it('rejects unsupported non-gateway Card/UPI/Stripe shortcuts on /orders/confirm', async () => {
+    for (const method of ['Card', 'UPI', 'Stripe']) {
       const res = await request(app)
         .post('/api/v1/orders/confirm')
         .set('Authorization', `Bearer ${customerToken}`)
