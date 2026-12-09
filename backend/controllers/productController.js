@@ -246,7 +246,16 @@ export const createProduct = asyncHandler(async (req, res) => {
   }
 
   const slug = req.body.slug || title.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now().toString().slice(-4);
-  const sellerId = req.user.sellerProfileId || ((req.user.role || '').toUpperCase() === 'ADMIN' ? req.body.sellerId : null) || null;
+  const isAdmin = (req.user.role || '').toUpperCase() === 'ADMIN';
+  const sellerId = req.user.sellerProfileId || (isAdmin ? req.body.sellerId : null) || null;
+  if (!isAdmin) {
+    const sellerProfile = sellerId
+      ? await SellerProfile.findById(sellerId)
+      : await SellerProfile.findOne({ userId: req.user._id });
+    if (!sellerProfile || !sellerProfile.isApproved) {
+      return sendError(res, 403, 'Seller account is pending KYC approval before publishing products');
+    }
+  }
 
   const product = await Product.create({
     title: String(title).trim(),

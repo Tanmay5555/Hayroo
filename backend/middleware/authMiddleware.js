@@ -21,6 +21,9 @@ export const authenticate = async (req, res, next) => {
     if (!user) {
       return sendError(res, 401, 'User account associated with token no longer exists');
     }
+    if (user.isActive === false) {
+      return sendError(res, 403, 'Account is suspended. Please contact support.');
+    }
     req.user = user;
     next();
   } catch (err) {
@@ -66,7 +69,7 @@ export const optionalAuth = async (req, res, next) => {
     try {
       const decoded = verifyAccessToken(token);
       const user = await User.findById(decoded.id).select('-passwordHash');
-      if (user) {
+      if (user && user.isActive !== false) {
         req.user = user;
       }
     } catch {
