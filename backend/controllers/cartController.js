@@ -4,6 +4,7 @@ import SellerProfile from '../models/SellerProfile.js';
 import Coupon from '../models/Coupon.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
+import { computeShippingFee } from '../config/commerceConstants.js';
 
 const findOrCreateCart = async (userId, guestSessionId) => {
   let cart = null;
@@ -82,14 +83,10 @@ const formatCartResponse = (cart) => {
     });
   });
 
-  // Calculate seller shipping fees (e.g. Free shipping if subtotal >= 999 per seller, else ₹99)
+  // Calculate seller shipping fees using shared commerce threshold constant
   let shippingTotal = 0;
   const itemsBySeller = Object.values(sellerGroups).map((group) => {
-    if (group.sellerSubtotal < 999 && group.sellerSubtotal > 0) {
-      group.sellerShippingFee = 99;
-    } else {
-      group.sellerShippingFee = 0;
-    }
+    group.sellerShippingFee = computeShippingFee(group.sellerSubtotal);
     shippingTotal += group.sellerShippingFee;
     return group;
   });
