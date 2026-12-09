@@ -252,9 +252,7 @@ describe('5. Multi-Seller Split Checkout & Payment Escrow', () => {
       .post('/api/v1/orders/confirm')
       .set('Authorization', `Bearer ${customerToken}`)
       .send({
-        paymentMethod: 'Razorpay',
-        gatewayOrderId: 'order_rzp_test_123',
-        gatewayPaymentId: 'pay_test_456',
+        paymentMethod: 'COD',
       });
 
     expect(res.statusCode).toEqual(201);

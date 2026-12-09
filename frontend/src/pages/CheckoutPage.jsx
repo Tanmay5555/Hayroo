@@ -105,56 +105,26 @@ export default function CheckoutPage() {
     const shippingAddress = getValues();
 
     try {
-      if (paymentMethod === 'Razorpay') {
-        // Step 1: Create Razorpay Order
-        const paymentRes = await apiClient.post('/payments/razorpay/create-order', {
-          amount: grandTotal,
-          receipt: `rcpt_${Date.now()}`,
-        });
-
-        const rzpData = paymentRes.data.data;
-
-        // Step 2: Verify Razorpay Payment (Simulated verification)
-        const verifyRes = await apiClient.post('/payments/razorpay/verify', {
-          razorpayOrderId: rzpData.orderId,
-          razorpayPaymentId: `pay_rzp_mock_${Date.now()}`,
-          razorpaySignature: 'mock_valid_signature_2026',
-        });
-
-        if (verifyRes.data.data?.verified) {
-          // Step 3: Record Order with UTM Attribution
-          const utmData = getUtmParameters();
-          const orderRes = await apiClient.post('/orders', {
-            items: cartItems,
-            shippingAddress,
-            paymentMethod: 'Razorpay',
-            discountAmount: discount,
-            utmData,
-          });
-
-          setConfirmedOrder(orderRes.data.data);
-          trackPurchase(orderRes.data.data);
-          clearUtmParameters();
-          clearCart();
-          toast.success('Order booked and payment recorded successfully!');
-        }
-      } else {
-        // Cash on Delivery
-        const utmData = getUtmParameters();
-        const orderRes = await apiClient.post('/orders', {
-          items: cartItems,
-          shippingAddress,
-          paymentMethod: 'COD',
-          discountAmount: discount,
-          utmData,
-        });
-
-        setConfirmedOrder(orderRes.data.data);
-        trackPurchase(orderRes.data.data);
-        clearUtmParameters();
-        clearCart();
-        toast.success(`Order #${orderRes.data.data.orderId} booked successfully!`);
+      if (paymentMethod !== 'COD') {
+        toast.error('Online payments are temporarily unavailable. Please use Cash on Delivery (COD).');
+        return;
       }
+
+      // Cash on Delivery
+      const utmData = getUtmParameters();
+      const orderRes = await apiClient.post('/orders', {
+        items: cartItems,
+        shippingAddress,
+        paymentMethod: 'COD',
+        discountAmount: discount,
+        utmData,
+      });
+
+      setConfirmedOrder(orderRes.data.data);
+      trackPurchase(orderRes.data.data);
+      clearUtmParameters();
+      clearCart();
+      toast.success(`Order #${orderRes.data.data.orderId} booked successfully!`);
     } catch {
       toast.error('Unable to place order. Please review your details and try again.');
     } finally {
@@ -477,34 +447,32 @@ export default function CheckoutPage() {
                 </span>
               </label>
 
-              {/* Online Payment (Razorpay / UPI / Cards) */}
+              {/* Online Payment (Temporarily disabled until live Razorpay verification completes) */}
               <label
-                className={`card p-4 flex items-center justify-between cursor-pointer border transition-colors ${
-                  paymentMethod === 'Razorpay'
-                    ? 'border-[var(--color-primary)] bg-[var(--color-bg-subtle)]'
-                    : 'border-[var(--color-border)] bg-[var(--color-card)]'
-                }`}
+                aria-disabled="true"
+                className="card p-4 flex items-center justify-between cursor-not-allowed border border-[var(--color-border)] bg-[var(--color-bg-subtle)] opacity-60"
               >
                 <div className="flex items-center gap-3">
                   <input
                     type="radio"
                     name="paymentOption"
                     value="Razorpay"
-                    checked={paymentMethod === 'Razorpay'}
-                    onChange={() => setPaymentMethod('Razorpay')}
+                    checked={false}
+                    disabled
+                    onChange={() => {}}
                     className="accent-[var(--color-primary)] w-4 h-4"
                   />
                   <div>
                     <span className="text-xs font-bold text-[var(--color-text)] block">
-                      Razorpay Online Payment (UPI, Credit/Debit Cards, Net Banking)
+                      Online Payment (UPI, Credit/Debit Cards, Net Banking)
                     </span>
                     <span className="text-[11px] text-[var(--color-text-muted)]">
-                      Instant verification via secure Razorpay checkout gateway
+                      Temporarily unavailable during gateway upgrade — please use Cash on Delivery
                     </span>
                   </div>
                 </div>
-                <div className="flex items-center gap-1 text-[10px] font-bold text-[var(--color-primary)]">
-                  <Lock className="w-3 h-3" /> Secure
+                <div className="flex items-center gap-1 text-[10px] font-medium text-[var(--color-text-muted)] shrink-0">
+                  <Lock className="w-3 h-3" /> Paused
                 </div>
               </label>
             </div>
