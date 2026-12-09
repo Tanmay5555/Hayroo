@@ -9,6 +9,8 @@ import User from '../models/User.js';
 import SellerProfile from '../models/SellerProfile.js';
 import Order from '../models/Order.js';
 import { generateTokens } from '../utils/jwt.js';
+import { getSentMessagesForTest } from '../services/notificationService.js';
+import { firebaseAuth } from '../config/firebase.js';
 
 let customerToken = '';
 let sellerToken = '';
@@ -151,9 +153,12 @@ describe('2. Multi-Method Authentication & RBAC', () => {
   });
 
   it('POST /api/v1/auth/phone/otp-verify authenticates user and mints tokens', async () => {
+    const sms = getSentMessagesForTest()
+      .filter((m) => m.to === '+919876543210' && m.type === 'PHONE_OTP')
+      .pop();
     const res = await request(app)
       .post('/api/v1/auth/phone/otp-verify')
-      .send({ phoneNumber: '+919876543210', otp: '582914' });
+      .send({ phoneNumber: '+919876543210', otp: sms?.meta?.otp });
     expect(res.statusCode).toEqual(200);
     expect(res.body.success).toBe(true);
     expect(res.body.data.accessToken).toBeDefined();
@@ -333,6 +338,12 @@ describe('8. AI Shopping Assistant (BazaarGuide)', () => {
 
 describe('9. Firebase & Supabase Hybrid Integration', () => {
   it('POST /api/v1/auth/firebase-login authenticates and links user with custom claims', async () => {
+    const spy = jest.spyOn(firebaseAuth, 'verifyIdToken').mockResolvedValueOnce({
+      uid: 'fb-user-9988',
+      email: 'priya@apexbazaar.com',
+      phone_number: '+919876509988',
+      name: 'Priya Patel',
+    });
     const res = await request(app)
       .post('/api/v1/auth/firebase-login')
       .send({
@@ -342,6 +353,7 @@ describe('9. Firebase & Supabase Hybrid Integration', () => {
         phoneNumber: '+919876509988',
         email: 'priya@apexbazaar.com',
       });
+    spy.mockRestore();
 
     expect(res.statusCode).toEqual(200);
     expect(res.body.success).toBe(true);
@@ -352,6 +364,12 @@ describe('9. Firebase & Supabase Hybrid Integration', () => {
   });
 
   it('POST /api/v1/auth/firebase-login provisions SELLER with draft profile', async () => {
+    const spy = jest.spyOn(firebaseAuth, 'verifyIdToken').mockResolvedValueOnce({
+      uid: 'fb-seller-7744',
+      email: 'karan@apexbazaar.com',
+      phone_number: '+919876507744',
+      name: 'Karan Mehra',
+    });
     const res = await request(app)
       .post('/api/v1/auth/firebase-login')
       .send({
@@ -361,6 +379,7 @@ describe('9. Firebase & Supabase Hybrid Integration', () => {
         phoneNumber: '+919876507744',
         email: 'karan@apexbazaar.com',
       });
+    spy.mockRestore();
 
     expect(res.statusCode).toEqual(200);
     expect(res.body.success).toBe(true);
@@ -389,6 +408,12 @@ describe('10. Security Hardening, IDOR Protection & Profile/Admin Fixes', () => 
   });
 
   it('blocks ADMIN privilege escalation via /auth/firebase-login', async () => {
+    const spy = jest.spyOn(firebaseAuth, 'verifyIdToken').mockResolvedValueOnce({
+      uid: 'fb-attacker-001',
+      email: 'attacker@example.com',
+      phone_number: '+919800001133',
+      name: 'Attacker',
+    });
     const res = await request(app)
       .post('/api/v1/auth/firebase-login')
       .send({
@@ -398,6 +423,7 @@ describe('10. Security Hardening, IDOR Protection & Profile/Admin Fixes', () => 
         phoneNumber: '+919800001133',
         email: 'attacker@example.com',
       });
+    spy.mockRestore();
 
     expect(res.statusCode).toEqual(200);
     expect(res.body.data.user.role).toBe('CUSTOMER');
