@@ -1,10 +1,12 @@
 import ReturnRequest from '../models/ReturnRequest.js';
 import Order from '../models/Order.js';
-import Product from '../models/Product.js';
 import SellerProfile from '../models/SellerProfile.js';
-import SellerLedger from '../models/SellerLedger.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
+import { restoreProductStock } from '../utils/stockHelper.js';
+import { debitSellerEscrowAmount } from '../services/escrowService.js';
+import { refundRazorpayPaymentService } from '../services/razorpayService.js';
+import { runInTransaction } from '../utils/dbTransaction.js';
 
 // @desc    Initiate an item return
 // @route   POST /api/v1/returns
@@ -28,7 +30,18 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
   const item = subOrder.items.find((i) => i.product.toString() === productId);
   if (!item) return sendError(res, 404, 'Product not found in this sub-order');
 
-  const refundAmount = item.price * item.quantity;
+  const existingActive = await ReturnRequest.findOne({
+    orderId,
+    subOrderNumber,
+    productId,
+    status: { $ne: 'REJECTED' },
+  });
+  if (existingActive) {
+    return sendError(res, 409, 'A return request already exists for this item');
+  }
+
+  const qty = Number(item.quantity || 1);
+  const refundAmount = item.price * qty;
   const reverseAwb = `REV-DEL-${Date.now().toString().slice(-8)}`;
 
   const returnReq = await ReturnRequest.create({
@@ -38,6 +51,8 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
     sellerId: subOrder.sellerId,
     productId,
     productTitle: item.title,
+    variantSku: item.variantSku || '',
+    quantity: qty,
     refundAmount,
     reason,
     customerNotes: customerNotes || '',
@@ -60,53 +75,119 @@ export const getMyReturns = asyncHandler(async (req, res) => {
   return sendResponse(res, 200, 'Returns retrieved', returns);
 });
 
-// @desc    Seller / Admin inspects returned item and approves refund
+// @desc    Seller / Admin inspects returned item and approves refund atomically
 // @route   POST /api/v1/returns/:id/verify
 export const verifyReturnAndRefund = asyncHandler(async (req, res) => {
   const { decision, sellerNotes } = req.body; // "APPROVED" or "REJECTED"
-  const returnReq = await ReturnRequest.findById(req.params.id);
-  if (!returnReq) return sendError(res, 404, 'Return request not found');
+  if (!['APPROVED', 'REJECTED'].includes(decision)) {
+    return sendError(res, 400, 'Decision must be APPROVED or REJECTED');
+  }
+
+  const existingReq = await ReturnRequest.findById(req.params.id);
+  if (!existingReq) return sendError(res, 404, 'Return request not found');
 
   const isAdmin = (req.user.role || '').toUpperCase() === 'ADMIN';
   if (!isAdmin) {
     const profile = await SellerProfile.findOne({ userId: req.user._id });
-    if (!profile || !returnReq.sellerId || returnReq.sellerId.toString() !== profile._id.toString()) {
+    if (!profile || !existingReq.sellerId || existingReq.sellerId.toString() !== profile._id.toString()) {
       return sendError(res, 403, 'Access denied: You do not own this return request');
     }
   }
 
-  if (decision === 'APPROVED') {
-    returnReq.status = 'VERIFIED_REFUNDED';
-    returnReq.sellerNotes = sellerNotes || 'Item verified in good condition. Refund approved.';
-    await returnReq.save();
+  if (['VERIFIED_REFUNDED', 'REJECTED'].includes(existingReq.status)) {
+    return sendError(res, 400, `Return request has already been processed (${existingReq.status})`);
+  }
 
-    // Restock product inventory
-    await Product.findByIdAndUpdate(returnReq.productId, { $inc: { stock: 1 } });
+  if (decision === 'REJECTED') {
+    const rejected = await ReturnRequest.findOneAndUpdate(
+      { _id: existingReq._id, status: { $nin: ['VERIFIED_REFUNDED', 'REJECTED'] } },
+      {
+        $set: {
+          status: 'REJECTED',
+          sellerNotes: sellerNotes || 'Item damaged or missing original accessories.',
+        },
+      },
+      { returnDocument: 'after' }
+    );
+    if (!rejected) {
+      return sendError(res, 400, 'Return request has already been processed');
+    }
+    return sendResponse(res, 200, 'Return rejected with documented reason', rejected);
+  }
 
-    // Debit seller unsettled escrow
-    if (returnReq.sellerId) {
-      const seller = await SellerProfile.findById(returnReq.sellerId);
-      if (seller) {
-        seller.unsettledEscrowBalance = Math.max(0, (seller.unsettledEscrowBalance || 0) - returnReq.refundAmount);
-        await seller.save();
+  let gatewayRefund = null;
+  const masterOrder = await Order.findOne({ orderId: existingReq.orderId });
+  if (
+    masterOrder &&
+    masterOrder.paymentStatus === 'Paid' &&
+    masterOrder.paymentMethod === 'Razorpay' &&
+    masterOrder.razorpayPaymentId
+  ) {
+    gatewayRefund = await refundRazorpayPaymentService(
+      masterOrder.razorpayPaymentId,
+      existingReq.refundAmount
+    );
+  }
 
-        await SellerLedger.create({
-          sellerId: returnReq.sellerId,
-          referenceType: 'REFUND_DEBIT',
-          referenceId: returnReq.subOrderNumber,
-          amount: -returnReq.refundAmount,
-          balanceAfter: seller.unsettledEscrowBalance,
-          description: `Refund debited for returned item in ${returnReq.subOrderNumber}`,
-        });
-      }
+  const txOutcome = await runInTransaction(async (session) => {
+    const sessionOpt = session ? { session } : {};
+    const approved = await ReturnRequest.findOneAndUpdate(
+      { _id: existingReq._id, status: { $nin: ['VERIFIED_REFUNDED', 'REJECTED'] } },
+      {
+        $set: {
+          status: 'VERIFIED_REFUNDED',
+          sellerNotes: sellerNotes || 'Item verified in good condition. Refund approved.',
+          ...(gatewayRefund?.id ? { razorpayRefundId: gatewayRefund.id } : {}),
+        },
+      },
+      { returnDocument: 'after', ...sessionOpt }
+    );
+
+    if (!approved) {
+      const err = new Error('Return request has already been processed');
+      err.statusCode = 400;
+      throw err;
     }
 
-    return sendResponse(res, 200, 'Return approved and customer refund processed', returnReq);
-  } else {
-    returnReq.status = 'REJECTED';
-    returnReq.sellerNotes = sellerNotes || 'Item damaged or missing original accessories.';
-    await returnReq.save();
-    return sendResponse(res, 200, 'Return rejected with documented reason', returnReq);
-  }
-});
+    await restoreProductStock({
+      productId: approved.productId,
+      variantSku: approved.variantSku || null,
+      quantity: approved.quantity || 1,
+      session,
+    });
 
+    await debitSellerEscrowAmount({
+      sellerId: approved.sellerId,
+      referenceId: approved.subOrderNumber,
+      amount: approved.refundAmount,
+      description: `Refund debited for returned item (${approved.quantity || 1}x) in ${approved.subOrderNumber}`,
+      session,
+    });
+
+    await Order.findOneAndUpdate(
+      {
+        orderId: approved.orderId,
+        'subOrders.subOrderNumber': approved.subOrderNumber,
+      },
+      {
+        $set: {
+          'subOrders.$.status': 'RETURNED',
+          'subOrders.$.escrowStatus': 'DEBITED_REFUND',
+          ...(masterOrder?.paymentStatus === 'Paid'
+            ? {
+                paymentStatus:
+                  approved.refundAmount >= (masterOrder?.grandTotal || 0)
+                    ? 'Refunded'
+                    : 'Partially Refunded',
+              }
+            : {}),
+        },
+      },
+      sessionOpt
+    );
+
+    return approved;
+  });
+
+  return sendResponse(res, 200, 'Return approved and customer refund processed', txOutcome.result);
+});

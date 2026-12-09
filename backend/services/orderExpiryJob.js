@@ -1,5 +1,5 @@
 import Order from '../models/Order.js';
-import Product from '../models/Product.js';
+import { restoreProductStock } from '../utils/stockHelper.js';
 
 const DEFAULT_PENDING_TTL_MS = 30 * 60 * 1000;
 
@@ -52,9 +52,11 @@ export const expirePendingOnlineOrders = async (ttlMs = DEFAULT_PENDING_TTL_MS) 
     if (!expired) continue;
 
     for (const item of expired.items || []) {
-      if (item.product && item.quantity > 0) {
-        await Product.findByIdAndUpdate(item.product, { $inc: { stock: item.quantity } });
-      }
+      await restoreProductStock({
+        productId: item.product,
+        variantSku: item.variantSku || null,
+        quantity: item.quantity,
+      });
     }
     expiredCount += 1;
   }

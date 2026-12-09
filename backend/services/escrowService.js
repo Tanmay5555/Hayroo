@@ -137,3 +137,86 @@ export const settleOnlineOrderPayment = async ({
   await creditOrderEscrowIdempotently(updated);
   return { order: updated, alreadyPaid: false };
 };
+
+/**
+ * Atomically debits unsettled escrow balance and records a REFUND_DEBIT ledger entry.
+ */
+export const debitSellerEscrowAmount = async ({
+  sellerId,
+  referenceId,
+  amount,
+  description,
+  session = null,
+}) => {
+  if (!sellerId || !Number.isFinite(Number(amount)) || Number(amount) <= 0) return null;
+  const debitAmount = Number(amount);
+  const sessionOpt = session ? { session } : {};
+
+  const existingSeller = await SellerProfile.findById(sellerId, null, sessionOpt);
+  if (!existingSeller) return null;
+
+  const nextBalance = Math.max(0, Number(existingSeller.unsettledEscrowBalance || 0) - debitAmount);
+  const actualDebit = Number(existingSeller.unsettledEscrowBalance || 0) - nextBalance;
+
+  const updatedSeller = await SellerProfile.findByIdAndUpdate(
+    sellerId,
+    { $set: { unsettledEscrowBalance: nextBalance } },
+    { returnDocument: 'after', ...sessionOpt }
+  );
+
+  const ledgerDoc = {
+    sellerId,
+    referenceType: 'REFUND_DEBIT',
+    referenceId,
+    amount: -Number((actualDebit || debitAmount).toFixed(2)),
+    balanceAfter: updatedSeller ? updatedSeller.unsettledEscrowBalance : nextBalance,
+    description,
+  };
+
+  if (session) {
+    await SellerLedger.create([ledgerDoc], { session });
+  } else {
+    await SellerLedger.create(ledgerDoc);
+  }
+
+  return updatedSeller;
+};
+
+/**
+ * Idempotently debits seller escrow across sub-orders on order cancellation.
+ */
+export const debitOrderEscrowIdempotently = async (order, session = null) => {
+  if (!order || !Array.isArray(order.subOrders)) return;
+
+  for (const part of order.subOrders) {
+    if (!part.sellerId || !part.escrowCredited || part.escrowStatus === 'DEBITED_REFUND') {
+      continue;
+    }
+
+    const claimed = await Order.findOneAndUpdate(
+      {
+        _id: order._id,
+        subOrders: {
+          $elemMatch: {
+            subOrderNumber: part.subOrderNumber,
+            escrowCredited: true,
+            escrowStatus: { $ne: 'DEBITED_REFUND' },
+          },
+        },
+      },
+      { $set: { 'subOrders.$.escrowStatus': 'DEBITED_REFUND' } },
+      { returnDocument: 'after', ...(session ? { session } : {}) }
+    );
+
+    if (!claimed) continue;
+
+    await debitSellerEscrowAmount({
+      sellerId: part.sellerId,
+      referenceId: part.subOrderNumber,
+      amount: part.sellerNetPayout,
+      description: `Escrow reversal on cancelled sub-order ${part.subOrderNumber}`,
+      session,
+    });
+  }
+};
+
