@@ -16,9 +16,16 @@ export const useCartStore = create((set, get) => ({
       const res = await apiClient.get('/cart');
       const cartData = res.data.data;
       if (cartData && Array.isArray(cartData.items)) {
+        const persistedCoupon = cartData.couponCode
+          ? {
+              code: cartData.couponCode,
+              discountAmount: cartData.summary?.discountTotal || 0,
+              discountPercent: cartData.coupon?.discountPercent || 0,
+            }
+          : cartData.coupon || null;
         set({
           cartItems: cartData.items.filter(item => item.product != null),
-          appliedCoupon: cartData.coupon || null,
+          appliedCoupon: persistedCoupon,
           isLoading: false,
         });
       } else {
