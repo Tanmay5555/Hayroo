@@ -81,15 +81,20 @@ export default function AccountPage() {
 
   const handleSaveAddress = async (e) => {
     e.preventDefault();
-    if (!newStreet || !newCity || !newState || !newPincode) {
+    const cleanedPostal = String(newPincode || '').trim();
+    if (!newStreet.trim() || !newCity.trim() || !newState.trim() || !cleanedPostal) {
       toast.error('Please fill in all address fields');
       return;
     }
+    if (!/^[1-9][0-9]{5}$/.test(cleanedPostal)) {
+      toast.error('Please enter a valid 6-digit Indian postal pincode');
+      return;
+    }
     const success = await addAddress({
-      street: newStreet,
-      city: newCity,
-      state: newState,
-      pincode: newPincode,
+      addressLine1: newStreet.trim(),
+      city: newCity.trim(),
+      state: newState.trim(),
+      postalCode: cleanedPostal,
     });
     if (success) {
       toast.success('Shipping address added');
@@ -356,8 +361,9 @@ export default function AccountPage() {
                 <form onSubmit={handleSaveAddress} className="card p-5 space-y-3 max-w-lg border border-[var(--color-primary)]">
                   <h3 className="text-xs font-bold text-[var(--color-text)]">New Delivery Address</h3>
                   <div className="space-y-1">
-                    <label className="text-xs text-[var(--color-text-muted)]">Street Address</label>
+                    <label htmlFor="acc-addr-line1" className="text-xs text-[var(--color-text-muted)]">Street Address</label>
                     <input
+                      id="acc-addr-line1"
                       type="text"
                       placeholder="e.g. 123 Tech Park Road, Sector 62"
                       value={newStreet}
@@ -368,8 +374,9 @@ export default function AccountPage() {
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-xs text-[var(--color-text-muted)]">City</label>
+                      <label htmlFor="acc-addr-city" className="text-xs text-[var(--color-text-muted)]">City</label>
                       <input
+                        id="acc-addr-city"
                         type="text"
                         placeholder="Bengaluru"
                         value={newCity}
@@ -378,8 +385,9 @@ export default function AccountPage() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-xs text-[var(--color-text-muted)]">State</label>
+                      <label htmlFor="acc-addr-state" className="text-xs text-[var(--color-text-muted)]">State</label>
                       <input
+                        id="acc-addr-state"
                         type="text"
                         placeholder="Karnataka"
                         value={newState}
@@ -390,12 +398,15 @@ export default function AccountPage() {
                   </div>
 
                   <div className="space-y-1">
-                    <label className="text-xs text-[var(--color-text-muted)]">Postal Pincode</label>
+                    <label htmlFor="acc-addr-postal" className="text-xs text-[var(--color-text-muted)]">6-Digit Postal Pincode</label>
                     <input
+                      id="acc-addr-postal"
                       type="text"
-                      placeholder="560055"
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="e.g. 560038"
                       value={newPincode}
-                      onChange={(e) => setNewPincode(e.target.value)}
+                      onChange={(e) => setNewPincode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                       className="w-full bg-[var(--color-bg)] border border-[var(--color-border)] text-xs rounded-md px-3 py-2 text-[var(--color-text)]"
                     />
                   </div>

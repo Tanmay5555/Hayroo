@@ -238,14 +238,29 @@ export const confirmOrder = asyncHandler(async (req, res) => {
     return sendError(res, 400, 'Cannot place order with empty items');
   }
 
-  const defaultAddress = req.user.addresses && req.user.addresses[0];
+  const explicitPostal = shippingAddress?.postalCode || shippingAddress?.pincode;
+  if (explicitPostal !== undefined && !/^[1-9][0-9]{5}$/.test(String(explicitPostal).trim())) {
+    return sendError(res, 400, 'Please provide a valid 6-digit Indian postal pincode');
+  }
+
+  const defaultAddress =
+    (req.user.addresses || []).find((addr) => addr.isDefault) || req.user.addresses?.[0];
+  const resolvedLine1 = String(
+    shippingAddress?.addressLine1 || shippingAddress?.street || defaultAddress?.addressLine1 || 'Main Street'
+  ).trim();
+  const resolvedPostal = String(
+    explicitPostal || defaultAddress?.postalCode || '560001'
+  ).trim();
+
   const finalAddress = {
-    fullName: shippingAddress?.fullName || req.user.fullName || 'Shopper',
-    phone: shippingAddress?.phone || shippingAddress?.phoneNumber || req.user.phoneNumber || '+919876543210',
-    street: shippingAddress?.street || shippingAddress?.addressLine1 || defaultAddress?.addressLine1 || 'Main Street',
+    fullName: shippingAddress?.fullName || defaultAddress?.fullName || req.user.fullName || 'Shopper',
+    phone: shippingAddress?.phone || shippingAddress?.phoneNumber || defaultAddress?.phoneNumber || req.user.phoneNumber || '+919876543210',
+    street: resolvedLine1,
+    addressLine1: resolvedLine1,
     city: shippingAddress?.city || defaultAddress?.city || 'Bangalore',
     state: shippingAddress?.state || defaultAddress?.state || 'Karnataka',
-    pincode: shippingAddress?.pincode || shippingAddress?.postalCode || defaultAddress?.postalCode || '560001',
+    pincode: resolvedPostal,
+    postalCode: resolvedPostal,
     country: shippingAddress?.country || 'India',
   };
 

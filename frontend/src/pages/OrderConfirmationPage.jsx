@@ -120,9 +120,10 @@ export default function OrderConfirmationPage() {
               Deliver To:
             </span>
             <p className="font-medium text-[var(--color-text)]">{order.shippingAddress?.fullName}</p>
-            <p>{order.shippingAddress?.street}</p>
+            <p>{order.shippingAddress?.addressLine1 || order.shippingAddress?.street}</p>
             <p>
-              {order.shippingAddress?.city}, {order.shippingAddress?.state} - {order.shippingAddress?.pincode}
+              {order.shippingAddress?.city}, {order.shippingAddress?.state} -{' '}
+              {order.shippingAddress?.postalCode || order.shippingAddress?.pincode}
             </p>
             <p>Phone: {order.shippingAddress?.phone}</p>
           </div>

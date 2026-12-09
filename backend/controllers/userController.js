@@ -38,6 +38,8 @@ export const updateProfile = asyncHandler(async (req, res) => {
   });
 });
 
+const PINCODE_REGEX = /^[1-9][0-9]{5}$/;
+
 // @desc    Add shipping address
 // @route   POST /api/v1/users/addresses
 export const addAddress = asyncHandler(async (req, res) => {
@@ -56,10 +58,14 @@ export const addAddress = asyncHandler(async (req, res) => {
   } = req.body;
 
   const resolvedLine1 = addressLine1 || street;
-  const resolvedPostal = postalCode || pincode;
+  const resolvedPostal = String(postalCode || pincode || '').trim();
 
   if (!resolvedLine1 || !city || !state || !resolvedPostal) {
     return sendError(res, 400, 'Street address, city, state, and pincode are required');
+  }
+
+  if (!PINCODE_REGEX.test(resolvedPostal)) {
+    return sendError(res, 400, 'Please enter a valid 6-digit Indian postal pincode');
   }
 
   const user = await User.findById(req.user._id || req.user.id);
@@ -78,7 +84,7 @@ export const addAddress = asyncHandler(async (req, res) => {
     addressLine2: addressLine2 ? String(addressLine2).trim() : '',
     city: String(city).trim(),
     state: String(state).trim(),
-    postalCode: String(resolvedPostal).trim(),
+    postalCode: resolvedPostal,
     country: country || 'India',
     isDefault: isDefault || user.addresses.length === 0,
   });
