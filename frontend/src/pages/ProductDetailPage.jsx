@@ -28,6 +28,8 @@ import { useAuthStore } from '../store/useAuthStore';
 import apiClient from '../api/axios';
 import { useSeo } from '../hooks/useSeo';
 import { generateProductSchema } from '../utils/schemaGenerator';
+import { FREE_SHIPPING_THRESHOLD } from '../config/commerceConstants';
+import PincodeChecker from '../components/PincodeChecker';
 import { trackViewItem, trackAddToCart } from '../utils/analytics';
 
 const reviewSchema = z.object({
@@ -493,7 +495,9 @@ export default function ProductDetailPage() {
             <div className="p-2.5 rounded-md card bg-[var(--color-bg-subtle)]">
               <Truck className="w-4 h-4 mx-auto text-[var(--color-primary)] mb-1" aria-hidden="true" />
               <span className="font-semibold block">Free Shipping</span>
-              <span className="text-[10px] text-[var(--color-text-subtle)]">Over ₹1,500</span>
+              <span className="text-[10px] text-[var(--color-text-subtle)]">
+                Over ₹{FREE_SHIPPING_THRESHOLD.toLocaleString('en-IN')}
+              </span>
             </div>
             <div className="p-2.5 rounded-md card bg-[var(--color-bg-subtle)]">
               <RotateCcw className="w-4 h-4 mx-auto text-[var(--color-primary)] mb-1" aria-hidden="true" />
@@ -506,6 +510,8 @@ export default function ProductDetailPage() {
               <span className="text-[10px] text-[var(--color-text-subtle)]">Official coverage</span>
             </div>
           </div>
+
+          <PincodeChecker />
         </div>
       </div>
 

@@ -82,7 +82,7 @@ export default function TermsPage() {
               <strong>Delivery Timelines:</strong> Standard delivery takes approximately 3 to 5 business days for major Indian cities. Regional and rural destinations may require up to 7 business days.
             </li>
             <li>
-              <strong>Free Shipping:</strong> Cart orders totaling ₹1,500 or greater qualify for free standard shipping. Orders below ₹1,500 are subject to a nominal delivery charge of ₹99.
+              <strong>Free Shipping:</strong> Cart orders totaling ₹999 or greater qualify for free standard shipping. Orders below ₹999 are subject to a nominal delivery charge of ₹99.
             </li>
             <li>
               <strong>Failed Delivery Attempts:</strong> Couriers make up to three delivery attempts. If delivery fails due to incorrect address information or customer unavailability, the parcel returns to our hub and a refund minus round-trip logistics cost will be issued.

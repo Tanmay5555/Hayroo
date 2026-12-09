@@ -5,6 +5,7 @@ import { resolveCartItemStock, useCartStore } from '../store/useCartStore';
 import ConfirmationModal from './ConfirmationModal';
 import toast from 'react-hot-toast';
 import { trackRemoveFromCart } from '../utils/analytics';
+import { FREE_SHIPPING_THRESHOLD } from '../config/commerceConstants';
 
 export default function CartDrawer() {
   const navigate = useNavigate();
@@ -37,7 +38,7 @@ export default function CartDrawer() {
   const discount = getDiscountAmount();
   const shipping = getShippingFee();
   const grandTotal = getGrandTotal();
-  const freeShippingThreshold = 999;
+  const freeShippingThreshold = FREE_SHIPPING_THRESHOLD;
   const progressToFreeShipping = Math.min(100, Math.round((subtotal / freeShippingThreshold) * 100));
   const amountNeeded = Math.max(0, freeShippingThreshold - subtotal);
 

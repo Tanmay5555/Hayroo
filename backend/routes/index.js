@@ -13,6 +13,7 @@ import wishlistRoutes from './wishlistRoutes.js';
 import couponRoutes from './couponRoutes.js';
 import adminRoutes from './adminRoutes.js';
 import chatRoutes from './chatRoutes.js';
+import serviceabilityRoutes from './serviceabilityRoutes.js';
 import { searchProducts, autocomplete } from '../controllers/productController.js';
 import { getSiteTheme } from '../controllers/themeController.js';
 import { upload } from '../middleware/uploadMiddleware.js';
@@ -34,6 +35,7 @@ router.use('/wishlist', wishlistRoutes);
 router.use('/coupons', couponRoutes);
 router.use('/admin', adminRoutes);
 router.use('/chat', chatRoutes);
+router.use('/serviceability', serviceabilityRoutes);
 
 // Public site theme configuration endpoint
 router.get('/theme', getSiteTheme);

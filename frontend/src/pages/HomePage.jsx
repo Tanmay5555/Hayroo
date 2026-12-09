@@ -18,6 +18,7 @@ import QuickViewModal from '../components/QuickViewModal';
 import apiClient from '../api/axios';
 import { useSeo } from '../hooks/useSeo';
 import { generateWebSiteSchema } from '../utils/schemaGenerator';
+import { FREE_SHIPPING_THRESHOLD } from '../config/commerceConstants';
 
 const CATEGORIES_LIST = [
   { name: 'Computers', label: 'Computers', scope: 'Laptops & workstations', icon: Laptop },
@@ -135,7 +136,7 @@ export default function HomePage() {
               </div>
 
               <div className="pt-4 border-t border-[var(--color-border-subtle)] flex flex-wrap gap-x-6 gap-y-2 text-xs text-[var(--color-text-subtle)]">
-                <span>Free shipping over ₹999</span>
+                <span>Free shipping over ₹{FREE_SHIPPING_THRESHOLD.toLocaleString('en-IN')}</span>
                 <span>1-year brand warranty</span>
                 <span>GST invoices on every order</span>
               </div>

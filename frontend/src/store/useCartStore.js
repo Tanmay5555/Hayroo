@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import apiClient from '../api/axios';
 import toast from 'react-hot-toast';
+import { FREE_SHIPPING_THRESHOLD, STANDARD_SHIPPING_FEE } from '../config/commerceConstants';
 
 const normalizeAttr = (value) => String(value || '').trim().toLowerCase();
 
@@ -236,7 +237,7 @@ export const useCartStore = create((set, get) => ({
 
   getShippingFee: () => {
     const subtotal = get().getSubtotal();
-    return subtotal >= 999 || subtotal === 0 ? 0 : 99;
+    return subtotal >= FREE_SHIPPING_THRESHOLD || subtotal === 0 ? 0 : STANDARD_SHIPPING_FEE;
   },
 
   getGrandTotal: () => {

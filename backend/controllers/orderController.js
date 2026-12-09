@@ -26,6 +26,7 @@ import {
   resolveVariantSkuForEntry,
   restoreProductStock,
 } from '../utils/stockHelper.js';
+import { computeShippingFee } from '../config/commerceConstants.js';
 
 const generateOrderNumber = () => {
   const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -129,7 +130,7 @@ export const checkoutSummary = asyncHandler(async (req, res) => {
     const commissionAmount = Number(((part.subtotal * part.commissionPercent) / 100).toFixed(2));
     const tcsAmount = Number((part.subtotal * 0.01).toFixed(2));
     const sellerNetPayout = Number((part.subtotal - commissionAmount - tcsAmount).toFixed(2));
-    const shippingFee = part.subtotal >= 999 ? 0 : 99;
+    const shippingFee = computeShippingFee(part.subtotal);
     masterShipping += shippingFee;
 
     return {
@@ -351,7 +352,7 @@ export const confirmOrder = asyncHandler(async (req, res) => {
         const taxAmount = Number(((part.subtotal * 0.18) / 1.18).toFixed(2));
         const commissionAmount = Number(((part.subtotal * part.commissionPercent) / 100).toFixed(2));
         const sellerNetPayout = Number((part.subtotal - commissionAmount).toFixed(2));
-        const shippingFee = part.subtotal >= 999 ? 0 : 99;
+        const shippingFee = computeShippingFee(part.subtotal);
         masterShipping += shippingFee;
 
         const subOrderNum = `${masterOrderNumber}-S${index + 1}`;

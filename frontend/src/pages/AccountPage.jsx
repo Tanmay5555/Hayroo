@@ -223,7 +223,7 @@ export default function AccountPage() {
                 <div className="card p-10 text-center text-[var(--color-text-muted)] space-y-3">
                   <Package className="w-12 h-12 text-[var(--color-text-subtle)] mx-auto" aria-hidden="true" />
                   <p className="text-sm font-bold text-[var(--color-text)]">No orders placed yet</p>
-                  <p className="text-xs">Browse our catalog to order quality electronics with free delivery over ₹1,500.</p>
+                  <p className="text-xs">Browse our catalog to order quality electronics with free delivery over ₹999.</p>
                   <button type="button" onClick={() => navigate('/products')} className="btn-primary btn-sm mt-2">
                     Browse Products
                   </button>
