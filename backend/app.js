@@ -10,6 +10,7 @@ import fs from 'fs';
 
 import apiRoutes from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
+import { verifyCsrfForCookieSessions } from './middleware/csrfMiddleware.js';
 import { setupSwagger } from './config/swagger.js';
 
 const app = express();
@@ -112,6 +113,7 @@ app.use(
       return callback(new Error('Origin not allowed by CORS'));
     },
     credentials: true,
+    exposedHeaders: ['X-CSRF-Token', 'x-correlation-id'],
   })
 );
 
@@ -166,6 +168,8 @@ app.use((req, res, next) => {
   if (req.query) sanitizeObject(req.query);
   next();
 });
+
+app.use(verifyCsrfForCookieSessions);
 
 // Rate Limiting (disabled in automated test suite)
 const apiLimiter = rateLimit({

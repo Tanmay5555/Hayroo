@@ -3,7 +3,7 @@ import User from '../models/User.js';
 import SellerProfile from '../models/SellerProfile.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
-import { generateTokens, setAuthCookies, clearAuthCookies, verifyRefreshToken } from '../utils/jwt.js';
+import { generateTokens, setAuthCookies, clearAuthCookies, verifyRefreshToken, issueCsrfToken } from '../utils/jwt.js';
 import { firebaseAuth } from '../config/firebase.js';
 import { supabaseAdmin } from '../config/supabase.js';
 import {
@@ -487,4 +487,11 @@ export const firebaseLogin = asyncHandler(async (req, res) => {
       `Firebase authentication failed: ${err.message}`
     );
   }
+});
+
+// @desc    Issue double-submit CSRF token cookie + header
+// @route   GET /api/v1/auth/csrf-token
+export const getCsrfToken = asyncHandler(async (req, res) => {
+  const csrfToken = issueCsrfToken(res);
+  return sendResponse(res, 200, 'CSRF token issued', { csrfToken });
 });

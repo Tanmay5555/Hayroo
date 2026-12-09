@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 
 const DEV_ACCESS_FALLBACK = 'hayroo_dev_jwt_access_secret_local_only';
@@ -61,6 +62,25 @@ const getAuthCookieOptions = () => {
   };
 };
 
+const getCsrfCookieOptions = () => {
+  const isProduction = process.env.NODE_ENV === 'production';
+  return {
+    httpOnly: false,
+    secure: isProduction,
+    sameSite: isProduction ? 'none' : 'lax',
+  };
+};
+
+export const issueCsrfToken = (res) => {
+  const csrfToken = crypto.randomBytes(24).toString('hex');
+  res.cookie('csrfToken', csrfToken, {
+    ...getCsrfCookieOptions(),
+    maxAge: 7 * 24 * 60 * 60 * 1000,
+  });
+  res.setHeader('X-CSRF-Token', csrfToken);
+  return csrfToken;
+};
+
 export const setAuthCookies = (res, accessToken, refreshToken) => {
   const baseOptions = getAuthCookieOptions();
   res.cookie('accessToken', accessToken, {
@@ -72,10 +92,13 @@ export const setAuthCookies = (res, accessToken, refreshToken) => {
     ...baseOptions,
     maxAge: 7 * 24 * 60 * 60 * 1000,
   });
+
+  return issueCsrfToken(res);
 };
 
 export const clearAuthCookies = (res) => {
   const baseOptions = getAuthCookieOptions();
   res.clearCookie('accessToken', baseOptions);
   res.clearCookie('refreshToken', baseOptions);
+  res.clearCookie('csrfToken', getCsrfCookieOptions());
 };
