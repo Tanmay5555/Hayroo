@@ -4,7 +4,12 @@ import Product from '../models/Product.js';
 import Cart from '../models/Cart.js';
 import Coupon from '../models/Coupon.js';
 import SellerProfile from '../models/SellerProfile.js';
+import SellerKYC from '../models/SellerKYC.js';
 import User from '../models/User.js';
+import {
+  buildInvoicePayload,
+  buildGstInvoicePdfBuffer,
+} from '../utils/gstInvoicePdf.js';
 import {
   sendOrderCancelledOrReturnEmail,
   sendOrderConfirmationEmail,
@@ -518,6 +523,65 @@ export const getOrderById = asyncHandler(async (req, res) => {
   }
 
   return sendResponse(res, 200, 'Order details retrieved', order);
+});
+
+// @desc    Generate GST Tax Invoice (JSON or PDF binary)
+// @route   GET /api/v1/orders/:orderId/invoice
+export const getOrderInvoice = asyncHandler(async (req, res) => {
+  const { orderId } = req.params;
+  const query = orderId.match(/^[0-9a-fA-F]{24}$/)
+    ? { $or: [{ orderId }, { _id: orderId }] }
+    : { orderId };
+
+  const order = await Order.findOne(query);
+  if (!order) return sendError(res, 404, 'Order not found');
+
+  if (
+    order.user.toString() !== req.user._id.toString() &&
+    (req.user.role || '').toUpperCase() !== 'ADMIN'
+  ) {
+    return sendError(res, 403, 'Access denied: You do not have permission to access this invoice');
+  }
+
+  const sellerIds = (order.subOrders || [])
+    .map((so) => so.sellerId)
+    .filter(Boolean);
+  const productIds = (order.items || [])
+    .map((item) => item.product)
+    .filter(Boolean);
+
+  const [kycRecords, products] = await Promise.all([
+    sellerIds.length > 0
+      ? SellerKYC.find({ sellerProfileId: { $in: sellerIds } }).select(
+          'sellerProfileId gstinNumber businessAddress'
+        )
+      : [],
+    productIds.length > 0
+      ? Product.find({ _id: { $in: productIds } }).select('_id hsnCode')
+      : [],
+  ]);
+
+  const sellerKycMap = new Map(
+    kycRecords.map((k) => [k.sellerProfileId.toString(), k])
+  );
+  const productHsnMap = new Map(
+    products.map((p) => [p._id.toString(), p.hsnCode || '85183000'])
+  );
+
+  const invoicePayload = buildInvoicePayload({ order, sellerKycMap, productHsnMap });
+
+  if (req.query.format === 'json') {
+    return sendResponse(res, 200, 'GST invoice metadata retrieved', invoicePayload);
+  }
+
+  const pdfBuffer = buildGstInvoicePdfBuffer(invoicePayload);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="Hayroo-Invoice-${order.orderId}.pdf"`
+  );
+  res.setHeader('Content-Length', pdfBuffer.length);
+  return res.status(200).send(pdfBuffer);
 });
 
 // @desc    Cancel an order or sub-order

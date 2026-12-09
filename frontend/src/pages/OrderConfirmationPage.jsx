@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { CheckCircle2, Clock, Printer, ShieldCheck, AlertCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Printer, Download, ShieldCheck, AlertCircle } from 'lucide-react';
 import apiClient from '../api/axios';
 import { useSeo } from '../hooks/useSeo';
+import { downloadGstInvoice } from '../utils/invoiceDownload';
 
 export default function OrderConfirmationPage() {
   const { orderId } = useParams();
@@ -90,7 +91,15 @@ export default function OrderConfirmationPage() {
             </div>
           </div>
 
-          <div className="text-left sm:text-right print:hidden">
+          <div className="flex flex-wrap items-center gap-2 text-left sm:text-right print:hidden">
+            <button
+              type="button"
+              onClick={() => downloadGstInvoice(order.orderId)}
+              className="btn-primary btn-sm inline-flex items-center gap-1.5"
+              title="Download GST Invoice PDF"
+            >
+              <Download className="w-4 h-4" /> Download GST Invoice
+            </button>
             <button
               type="button"
               onClick={() => window.print()}
@@ -208,8 +217,11 @@ export default function OrderConfirmationPage() {
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-4 print:hidden">
-        <Link to="/account" className="btn-primary btn-sm">
-          Track My Order Status
+        <Link to={`/orders/${order.orderId}`} className="btn-primary btn-sm">
+          Manage Order & Tracking
+        </Link>
+        <Link to="/account" className="btn-secondary btn-sm">
+          View All Orders
         </Link>
         <Link to="/products" className="btn-secondary btn-sm">
           Continue Shopping
