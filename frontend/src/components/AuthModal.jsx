@@ -16,9 +16,8 @@ const loginSchema = z.object({
 const registerSchema = z.object({
   name: z.string().min(2, 'Name is required'),
   email: z.string().email('Enter a valid email address'),
-  password: z.string().min(6, 'Password must be at least 6 characters'),
-  phone: z.string().min(10, 'Enter 10-digit mobile number'),
-  role: z.enum(['CUSTOMER', 'SELLER']).default('CUSTOMER'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+  phone: z.string().regex(/^\+?[0-9]{10,15}$/, 'Enter a valid 10-digit mobile number'),
 });
 
 export default function AuthModal() {
@@ -63,7 +62,6 @@ export default function AuthModal() {
     formState: { errors: regErrors, isSubmitting: isRegSubmitting },
   } = useForm({
     resolver: zodResolver(registerSchema),
-    defaultValues: { role: 'CUSTOMER' },
   });
 
   const handleSendOtp = async (e) => {
@@ -94,7 +92,7 @@ export default function AuthModal() {
   };
 
   const onRegister = async (data) => {
-    await registerUser(data.name, data.email, data.password, data.phone, data.role);
+    await registerUser(data.name, data.email, data.password, data.phone);
   };
 
   const handleGoogleSignIn = async () => {
@@ -332,29 +330,16 @@ export default function AuthModal() {
               {regErrors.email && <p className="form-error">{regErrors.email.message}</p>}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="auth-reg-phone" className="form-label">Mobile Phone</label>
-                <input
-                  id="auth-reg-phone"
-                  type="tel"
-                  {...regRegister('phone')}
-                  placeholder="+919876543210"
-                  className="form-input"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="auth-reg-role" className="form-label">Account Type</label>
-                <select
-                  id="auth-reg-role"
-                  {...regRegister('role')}
-                  className="form-select"
-                >
-                  <option value="CUSTOMER">Customer</option>
-                  <option value="SELLER">Seller / Vendor</option>
-                </select>
-              </div>
+            <div>
+              <label htmlFor="auth-reg-phone" className="form-label">Mobile Phone</label>
+              <input
+                id="auth-reg-phone"
+                type="tel"
+                {...regRegister('phone')}
+                placeholder="+919876543210"
+                className="form-input"
+              />
+              {regErrors.phone && <p className="form-error">{regErrors.phone.message}</p>}
             </div>
 
             <div>

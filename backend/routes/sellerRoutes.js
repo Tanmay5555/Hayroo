@@ -1,5 +1,6 @@
 import express from 'express';
 import {
+  applyToBecomeSeller,
   submitKYC,
   getKYCStatus,
   getSellerProducts,
@@ -15,6 +16,10 @@ import { authenticate, authorize } from '../middleware/authMiddleware.js';
 const router = express.Router();
 
 router.use(authenticate);
+
+// Authenticated customer onboarding ("Become a Seller")
+router.post('/apply', applyToBecomeSeller);
+
 router.use(authorize('SELLER', 'ADMIN'));
 
 router.post('/kyc/submit', submitKYC);
@@ -28,4 +33,3 @@ router.post('/orders/:subOrderId/generate-label', generateShippingLabel);
 router.get('/ledger', getSellerLedger);
 
 export default router;
-
