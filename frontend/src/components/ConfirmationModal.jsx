@@ -19,6 +19,7 @@ export default function ConfirmationModal({
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   isDanger = false,
+  isLoading = false,
   onConfirm,
   onCancel,
 }) {
@@ -88,18 +89,20 @@ export default function ConfirmationModal({
         <div className="flex items-center justify-end gap-3 pt-3 border-t border-[var(--color-border)]">
           <button
             type="button"
+            disabled={isLoading}
             onClick={onCancel}
-            className="btn-secondary btn-sm"
+            className="btn-secondary btn-sm disabled:opacity-50"
           >
             {cancelLabel}
           </button>
 
           <button
             type="button"
+            disabled={isLoading}
             onClick={onConfirm}
-            className={isDanger ? 'btn-danger btn-sm' : 'btn-primary btn-sm'}
+            className={`${isDanger ? 'btn-danger' : 'btn-primary'} btn-sm disabled:opacity-50`}
           >
-            {confirmLabel}
+            {isLoading ? 'Processing...' : confirmLabel}
           </button>
         </div>
       </div>

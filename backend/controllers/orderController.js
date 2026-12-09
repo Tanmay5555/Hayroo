@@ -8,11 +8,12 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
 import { createRazorpayOrderService, getPublicRazorpayKey } from '../services/razorpayService.js';
 import { creditOrderEscrowIdempotently } from '../services/escrowService.js';
+import { runInTransaction } from '../utils/dbTransaction.js';
 
 const generateOrderNumber = () => {
   const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-  const random = crypto.randomInt(1000, 9999);
-  return `APX-${dateStr}-${random}`;
+  const randomHex = crypto.randomBytes(4).toString('hex').toUpperCase();
+  return `APX-${dateStr}-${randomHex}`;
 };
 
 const computeVerifiedCouponDiscount = async (couponCode, subtotal) => {
@@ -174,12 +175,29 @@ export const confirmOrder = asyncHandler(async (req, res) => {
     couponCode,
   } = req.body;
 
+  const rawIdempotencyKey = req.headers['idempotency-key'] || req.body?.idempotencyKey;
+  const idempotencyKey =
+    typeof rawIdempotencyKey === 'string' && rawIdempotencyKey.trim()
+      ? rawIdempotencyKey.trim().slice(0, 128)
+      : null;
+
   if (!['COD', 'Razorpay'].includes(paymentMethod)) {
     return sendError(
       res,
       400,
       'Unsupported payment method. Please select COD or Razorpay.'
     );
+  }
+
+  if (idempotencyKey) {
+    const existingOrder = await Order.findOne({ user: req.user._id, idempotencyKey });
+    if (existingOrder) {
+      const payload = existingOrder.toObject();
+      if (existingOrder.paymentMethod === 'Razorpay' && existingOrder.paymentStatus !== 'Paid') {
+        payload.razorpayKey = getPublicRazorpayKey();
+      }
+      return sendResponse(res, 200, 'Order retrieved via idempotency key', payload);
+    }
   }
 
   let orderItems = items;
@@ -214,184 +232,213 @@ export const confirmOrder = asyncHandler(async (req, res) => {
   };
 
   const masterOrderNumber = generateOrderNumber();
-  const sellerGroups = {};
-  let masterSubtotal = 0;
-  let masterShipping = 0;
-  const flattenedItems = [];
-  const decrementedStock = [];
-
-  for (const entry of orderItems) {
-    const productId = entry.product?._id || entry.product || entry.productId || entry.id;
-    const quantity = Number(entry.quantity ?? 1);
-
-    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
-      // Rollback previously decremented stock
-      for (const dec of decrementedStock) {
-        await Product.findByIdAndUpdate(dec.productId, { $inc: { stock: dec.quantity } });
-      }
-      return sendError(res, 400, 'Invalid item quantity. Must be an integer between 1 and 99.');
-    }
-
-    // Atomic Stock Check & Decrement to prevent overselling under concurrency
-    const product = await Product.findOneAndUpdate(
-      { _id: productId, stock: { $gte: quantity } },
-      { $inc: { stock: -quantity } },
-      { new: true }
-    ).populate('sellerId');
-
-    if (!product) {
-      for (const dec of decrementedStock) {
-        await Product.findByIdAndUpdate(dec.productId, { $inc: { stock: dec.quantity } });
-      }
-      const existing = await Product.findById(productId).select('title stock');
-      if (!existing) {
-        return sendError(res, 404, 'One or more products in your order could not be found');
-      }
-      return sendError(res, 400, `Insufficient stock for "${existing.title}" (${existing.stock} available)`);
-    }
-
-    decrementedStock.push({ productId: product._id, quantity });
-
-    const seller = product.sellerId || {
-      _id: null,
-      businessName: 'Apex Direct Retail',
-      commissionPercent: 10.0,
-      businessAddress: { state: 'Karnataka' },
-    };
-    const sellerId = seller._id ? seller._id.toString() : 'apex_direct';
-
-    if (!sellerGroups[sellerId]) {
-      sellerGroups[sellerId] = {
-        sellerId: seller._id,
-        sellerBusinessName: seller.businessName || 'Apex Direct Retail',
-        sellerState: seller.businessAddress?.state || 'Karnataka',
-        commissionPercent: seller.commissionPercent || 10.0,
-        subtotal: 0,
-        shippingFee: 0,
-        items: [],
-      };
-    }
-
-    // Always use authoritative database product price
-    const itemPrice = product.price;
-    const lineTotal = itemPrice * quantity;
-    masterSubtotal += lineTotal;
-    sellerGroups[sellerId].subtotal += lineTotal;
-
-    const orderItemObj = {
-      product: product._id,
-      title: product.title,
-      price: itemPrice,
-      quantity,
-      attributes: entry.attributes || {},
-      imageLight: product.imageLight,
-    };
-    sellerGroups[sellerId].items.push(orderItemObj);
-    flattenedItems.push(orderItemObj);
-  }
-
-  const escrowReleaseDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
   const isProd = process.env.NODE_ENV === 'production';
   const isOnlinePayment = paymentMethod === 'Razorpay';
+  const decrementedStock = [];
 
-  const subOrders = Object.values(sellerGroups).map((part, index) => {
-    const isIntrastate = (part.sellerState || '').toLowerCase() === finalAddress.state.toLowerCase();
-    const taxType = isIntrastate ? 'CGST_SGST' : 'IGST';
-    const taxAmount = Number(((part.subtotal * 0.18) / 1.18).toFixed(2));
-    const commissionAmount = Number(((part.subtotal * part.commissionPercent) / 100).toFixed(2));
-    const sellerNetPayout = Number((part.subtotal - commissionAmount).toFixed(2));
-    const shippingFee = part.subtotal >= 999 ? 0 : 99;
-    masterShipping += shippingFee;
+  try {
+    const txOutcome = await runInTransaction(async (session) => {
+      const sessionOpt = session ? { session } : {};
+      const sellerGroups = {};
+      let masterSubtotal = 0;
+      let masterShipping = 0;
+      const flattenedItems = [];
 
-    const subOrderNum = `${masterOrderNumber}-S${index + 1}`;
-    const deliveryOtp = isProd ? crypto.randomInt(1000, 9999).toString() : '4912';
+      for (const entry of orderItems) {
+        const productId = entry.product?._id || entry.product || entry.productId || entry.id;
+        const quantity = Number(entry.quantity ?? 1);
 
-    return {
-      subOrderNumber: subOrderNum,
-      sellerId: part.sellerId,
-      sellerBusinessName: part.sellerBusinessName,
-      items: part.items,
-      subtotal: part.subtotal,
-      shippingFee,
-      taxAmount,
-      taxType,
-      commissionPercent: part.commissionPercent,
-      commissionAmount,
-      sellerNetPayout,
-      status: isOnlinePayment ? 'PENDING_CONFIRMATION' : 'CONFIRMED',
-      escrowStatus: 'HELD',
-      escrowCredited: false,
-      escrowReleaseDate,
-      shipment: {
-        carrierName: 'Delhivery Express',
-        trackingNumber: `DEL-${Date.now().toString().slice(-6)}${index}`,
-        shippingLabelUrl: `https://cdn.apexbazaar.com/labels/${subOrderNum}.pdf`,
-        deliveryOtp,
-      },
-    };
-  });
+        if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+          const err = new Error('Invalid item quantity. Must be an integer between 1 and 99.');
+          err.statusCode = 400;
+          throw err;
+        }
 
-  const discountAmount = await computeVerifiedCouponDiscount(activeCouponCode, masterSubtotal);
-  const grandTotal = Math.max(0, masterSubtotal + masterShipping - discountAmount);
+        // Atomic Stock Check & Decrement to prevent overselling under concurrency
+        const product = await Product.findOneAndUpdate(
+          { _id: productId, stock: { $gte: quantity } },
+          { $inc: { stock: -quantity } },
+          { returnDocument: 'after', ...sessionOpt }
+        ).populate('sellerId');
 
-  let rzpOrder = null;
-  if (isOnlinePayment) {
-    try {
-      rzpOrder = await createRazorpayOrderService(grandTotal, 'INR', masterOrderNumber);
-    } catch (gwErr) {
-      for (const dec of decrementedStock) {
-        await Product.findByIdAndUpdate(dec.productId, { $inc: { stock: dec.quantity } });
+        if (!product) {
+          const existing = await Product.findById(productId).select('title stock');
+          if (!existing) {
+            const err = new Error('One or more products in your order could not be found');
+            err.statusCode = 404;
+            throw err;
+          }
+          const err = new Error(`Insufficient stock for "${existing.title}" (${existing.stock} available)`);
+          err.statusCode = 400;
+          throw err;
+        }
+
+        if (!session) {
+          decrementedStock.push({ productId: product._id, quantity });
+        }
+
+        const seller = product.sellerId || {
+          _id: null,
+          businessName: 'Apex Direct Retail',
+          commissionPercent: 10.0,
+          businessAddress: { state: 'Karnataka' },
+        };
+        const sellerId = seller._id ? seller._id.toString() : 'apex_direct';
+
+        if (!sellerGroups[sellerId]) {
+          sellerGroups[sellerId] = {
+            sellerId: seller._id,
+            sellerBusinessName: seller.businessName || 'Apex Direct Retail',
+            sellerState: seller.businessAddress?.state || 'Karnataka',
+            commissionPercent: seller.commissionPercent || 10.0,
+            subtotal: 0,
+            shippingFee: 0,
+            items: [],
+          };
+        }
+
+        const itemPrice = product.price;
+        const lineTotal = itemPrice * quantity;
+        masterSubtotal += lineTotal;
+        sellerGroups[sellerId].subtotal += lineTotal;
+
+        const orderItemObj = {
+          product: product._id,
+          title: product.title,
+          price: itemPrice,
+          quantity,
+          attributes: entry.attributes || {},
+          imageLight: product.imageLight,
+        };
+        sellerGroups[sellerId].items.push(orderItemObj);
+        flattenedItems.push(orderItemObj);
       }
-      return sendError(res, 502, `Payment gateway error: ${gwErr.message}`);
+
+      const escrowReleaseDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+      const subOrders = Object.values(sellerGroups).map((part, index) => {
+        const isIntrastate = (part.sellerState || '').toLowerCase() === finalAddress.state.toLowerCase();
+        const taxType = isIntrastate ? 'CGST_SGST' : 'IGST';
+        const taxAmount = Number(((part.subtotal * 0.18) / 1.18).toFixed(2));
+        const commissionAmount = Number(((part.subtotal * part.commissionPercent) / 100).toFixed(2));
+        const sellerNetPayout = Number((part.subtotal - commissionAmount).toFixed(2));
+        const shippingFee = part.subtotal >= 999 ? 0 : 99;
+        masterShipping += shippingFee;
+
+        const subOrderNum = `${masterOrderNumber}-S${index + 1}`;
+        const deliveryOtp = isProd ? crypto.randomInt(1000, 9999).toString() : '4912';
+
+        return {
+          subOrderNumber: subOrderNum,
+          sellerId: part.sellerId,
+          sellerBusinessName: part.sellerBusinessName,
+          items: part.items,
+          subtotal: part.subtotal,
+          shippingFee,
+          taxAmount,
+          taxType,
+          commissionPercent: part.commissionPercent,
+          commissionAmount,
+          sellerNetPayout,
+          status: isOnlinePayment ? 'PENDING_CONFIRMATION' : 'CONFIRMED',
+          escrowStatus: 'HELD',
+          escrowCredited: false,
+          escrowReleaseDate,
+          shipment: {
+            carrierName: 'Delhivery Express',
+            trackingNumber: `DEL-${Date.now().toString().slice(-6)}${index}`,
+            shippingLabelUrl: `https://cdn.apexbazaar.com/labels/${subOrderNum}.pdf`,
+            deliveryOtp,
+          },
+        };
+      });
+
+      const discountAmount = await computeVerifiedCouponDiscount(activeCouponCode, masterSubtotal);
+      const grandTotal = Math.max(0, masterSubtotal + masterShipping - discountAmount);
+
+      let rzpOrder = null;
+      if (isOnlinePayment) {
+        rzpOrder = await createRazorpayOrderService(grandTotal, 'INR', masterOrderNumber);
+      }
+
+      const orderPayload = {
+        orderId: masterOrderNumber,
+        user: req.user._id,
+        shippingAddress: finalAddress,
+        subOrders,
+        items: flattenedItems,
+        paymentMethod,
+        paymentStatus: 'Pending',
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        ...(rzpOrder?.id ? { razorpayOrderId: rzpOrder.id } : {}),
+        ...(isOnlinePayment ? { paymentExpiresAt: new Date(Date.now() + 30 * 60 * 1000) } : {}),
+        subtotal: masterSubtotal,
+        discountAmount,
+        shippingFee: masterShipping,
+        taxAmount: Number(((masterSubtotal * 0.18) / 1.18).toFixed(2)),
+        grandTotal,
+        orderStatus: isOnlinePayment ? 'Order Placed' : 'Processing',
+        trackingHistory: [
+          {
+            status: isOnlinePayment ? 'Awaiting Payment' : 'Order Confirmed',
+            location: 'Bangalore Hub',
+            timestamp: new Date(),
+            note: isOnlinePayment
+              ? `Order initialized for Razorpay checkout. Decomposed into ${subOrders.length} vendor sub-orders.`
+              : `COD order confirmed. Decomposed into ${subOrders.length} vendor sub-orders.`,
+          },
+        ],
+      };
+
+      const createdOrder = session
+        ? (await Order.create([orderPayload], { session }))[0]
+        : await Order.create(orderPayload);
+
+      if (!isOnlinePayment) {
+        await creditOrderEscrowIdempotently(createdOrder, session);
+      }
+
+      await Cart.findOneAndUpdate(
+        { user: req.user._id },
+        { items: [], discountAmount: 0, couponCode: null },
+        sessionOpt
+      );
+
+      return { createdOrder, rzpOrder };
+    });
+
+    const { createdOrder, rzpOrder } = txOutcome.result;
+    const responsePayload = createdOrder.toObject();
+    if (rzpOrder) {
+      responsePayload.razorpayOrder = rzpOrder;
+      responsePayload.razorpayKey = getPublicRazorpayKey();
     }
+
+    return sendResponse(
+      res,
+      201,
+      isOnlinePayment ? 'Pending order initialized for payment' : 'Order placed successfully',
+      responsePayload
+    );
+  } catch (err) {
+    // Compensating rollback for standalone MongoDB when transaction wasn't available
+    for (const dec of decrementedStock) {
+      await Product.findByIdAndUpdate(dec.productId, { $inc: { stock: dec.quantity } }).catch(() => {});
+    }
+
+    // Handle concurrent duplicate-key race on Idempotency-Key
+    if (err?.code === 11000 && idempotencyKey) {
+      const winner = await Order.findOne({ user: req.user._id, idempotencyKey });
+      if (winner) {
+        const payload = winner.toObject();
+        if (winner.paymentMethod === 'Razorpay' && winner.paymentStatus !== 'Paid') {
+          payload.razorpayKey = getPublicRazorpayKey();
+        }
+        return sendResponse(res, 200, 'Order retrieved via idempotency key', payload);
+      }
+    }
+
+    return sendError(res, err.statusCode || 500, err.message || 'Unable to place order');
   }
-
-  const order = await Order.create({
-    orderId: masterOrderNumber,
-    user: req.user._id,
-    shippingAddress: finalAddress,
-    subOrders,
-    items: flattenedItems,
-    paymentMethod,
-    paymentStatus: 'Pending',
-    ...(rzpOrder?.id ? { razorpayOrderId: rzpOrder.id } : {}),
-    ...(isOnlinePayment ? { paymentExpiresAt: new Date(Date.now() + 30 * 60 * 1000) } : {}),
-    subtotal: masterSubtotal,
-    discountAmount,
-    shippingFee: masterShipping,
-    taxAmount: Number(((masterSubtotal * 0.18) / 1.18).toFixed(2)),
-    grandTotal,
-    orderStatus: isOnlinePayment ? 'Order Placed' : 'Processing',
-    trackingHistory: [
-      {
-        status: isOnlinePayment ? 'Awaiting Payment' : 'Order Confirmed',
-        location: 'Bangalore Hub',
-        timestamp: new Date(),
-        note: isOnlinePayment
-          ? `Order initialized for Razorpay checkout. Decomposed into ${subOrders.length} vendor sub-orders.`
-          : `COD order confirmed. Decomposed into ${subOrders.length} vendor sub-orders.`,
-      },
-    ],
-  });
-
-  if (!isOnlinePayment) {
-    await creditOrderEscrowIdempotently(order);
-  }
-
-  await Cart.findOneAndUpdate({ user: req.user._id }, { items: [], discountAmount: 0, couponCode: null });
-
-  const responsePayload = order.toObject();
-  if (rzpOrder) {
-    responsePayload.razorpayOrder = rzpOrder;
-    responsePayload.razorpayKey = getPublicRazorpayKey();
-  }
-
-  return sendResponse(
-    res,
-    201,
-    isOnlinePayment ? 'Pending order initialized for payment' : 'Order placed successfully',
-    responsePayload
-  );
 });
 
 // @desc    Get logged in user orders

@@ -72,6 +72,11 @@ export default function CheckoutPage() {
   const [pendingOnlineOrder, setPendingOnlineOrder] = useState(null);
   const [paymentFailureMsg, setPaymentFailureMsg] = useState('');
   const [isConfirmOrderModalOpen, setIsConfirmOrderModalOpen] = useState(false);
+  const [idempotencyKey, setIdempotencyKey] = useState(() =>
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  );
 
   const subtotal = getSubtotal();
   const discount = getDiscountAmount();
@@ -208,13 +213,21 @@ export default function CheckoutPage() {
 
     try {
       const utmData = getUtmParameters();
-      const orderRes = await apiClient.post('/orders', {
-        items: cartItems,
-        shippingAddress,
-        paymentMethod,
-        discountAmount: discount,
-        utmData,
-      });
+      const orderRes = await apiClient.post(
+        '/orders',
+        {
+          items: cartItems,
+          shippingAddress,
+          paymentMethod,
+          discountAmount: discount,
+          utmData,
+        },
+        {
+          headers: {
+            'Idempotency-Key': idempotencyKey,
+          },
+        }
+      );
 
       const createdOrder = orderRes.data.data;
 
@@ -238,6 +251,11 @@ export default function CheckoutPage() {
       trackPurchase(createdOrder);
       clearUtmParameters();
       clearCart();
+      setIdempotencyKey(
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `idem-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+      );
       toast.success(`Order #${createdOrder.orderId} booked successfully!`);
     } catch {
       toast.error('Unable to place order. Please review your details and try again.');
@@ -700,6 +718,7 @@ export default function CheckoutPage() {
         confirmLabel={paymentMethod === 'COD' ? 'Confirm & Book Order' : 'Proceed to Payment'}
         cancelLabel="Review Address"
         isDanger={false}
+        isLoading={isProcessing}
         onConfirm={executeOrderPlacement}
         onCancel={() => setIsConfirmOrderModalOpen(false)}
       />
