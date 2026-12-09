@@ -12,8 +12,39 @@ const apiClient = axios.create({
   },
 });
 
-const getStoredToken = () =>
+export const getStoredToken = () =>
   localStorage.getItem('apexbazaar_token') || localStorage.getItem('hayroo_token');
+
+export const clearStoredSession = () => {
+  localStorage.removeItem('apexbazaar_token');
+  localStorage.removeItem('hayroo_token');
+  localStorage.removeItem('hayroo_has_session');
+};
+
+const hasActiveSessionHint = () =>
+  Boolean(getStoredToken()) || localStorage.getItem('hayroo_has_session') === '1';
+
+// Shared promise mutex so concurrent 401 requests share a single /auth/refresh request
+let refreshInFlightPromise = null;
+
+const refreshAccessTokenWithMutex = () => {
+  if (!refreshInFlightPromise) {
+    refreshInFlightPromise = axios
+      .post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true, timeout: 10000 })
+      .then((res) => {
+        const newToken = res.data?.data?.accessToken || res.data?.data?.token;
+        if (newToken) {
+          localStorage.setItem('apexbazaar_token', newToken);
+          localStorage.setItem('hayroo_has_session', '1');
+        }
+        return newToken || null;
+      })
+      .finally(() => {
+        refreshInFlightPromise = null;
+      });
+  }
+  return refreshInFlightPromise;
+};
 
 // Request Interceptor: Attach bearer token and guest session ID
 apiClient.interceptors.request.use(
@@ -33,31 +64,33 @@ apiClient.interceptors.request.use(
   (error) => Promise.reject(error)
 );
 
-// Response Interceptor: Auto token refresh & global error reporting
+// Response Interceptor: Shared-mutex token refresh & deduplicated error reporting
 apiClient.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config || {};
 
-    // Auto token refresh attempt on 401 for authenticated sessions
+    // Only attempt refresh on 401 when the user actually has an active session (never for guests)
     if (
       error.response?.status === 401 &&
       !originalRequest._retry &&
       !originalRequest.url?.includes('/auth/login') &&
-      !originalRequest.url?.includes('/auth/refresh')
+      !originalRequest.url?.includes('/auth/refresh') &&
+      hasActiveSessionHint()
     ) {
       originalRequest._retry = true;
       try {
-        const res = await axios.post(`${API_BASE_URL}/auth/refresh`, {}, { withCredentials: true, timeout: 10000 });
-        const newToken = res.data?.data?.accessToken || res.data?.data?.token;
+        const newToken = await refreshAccessTokenWithMutex();
         if (newToken) {
-          localStorage.setItem('apexbazaar_token', newToken);
+          originalRequest.headers = originalRequest.headers || {};
           originalRequest.headers.Authorization = `Bearer ${newToken}`;
           return apiClient(originalRequest);
         }
-      } catch {
-        localStorage.removeItem('apexbazaar_token');
-        localStorage.removeItem('hayroo_token');
+      } catch (refreshErr) {
+        const refreshStatus = refreshErr?.response?.status;
+        if (refreshStatus === 401 || refreshStatus === 403) {
+          clearStoredSession();
+        }
       }
     }
 
