@@ -4,13 +4,23 @@ import SellerLedger from '../models/SellerLedger.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
 
+const isAuthorizedForSubOrder = (user, subOrder) => {
+  if (!user || !subOrder) return false;
+  if ((user.role || '').toUpperCase() === 'ADMIN') return true;
+  const assignedTo = subOrder.shipment?.assignedTo;
+  return Boolean(assignedTo && assignedTo.toString() === user._id.toString());
+};
+
 // @desc    Get delivery partner daily run-sheet manifest
 // @route   GET /api/v1/delivery/manifest
 export const getDeliveryManifest = asyncHandler(async (req, res) => {
-  // Query all orders that have active in-flight sub-orders
-  const orders = await Order.find({
+  const isAdmin = (req.user.role || '').toUpperCase() === 'ADMIN';
+  const query = {
     'subOrders.status': { $in: ['CONFIRMED', 'READY_FOR_PICKUP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'] },
-  }).sort({ createdAt: -1 });
+    ...(isAdmin ? {} : { 'subOrders.shipment.assignedTo': req.user._id }),
+  };
+
+  const orders = await Order.find(query).sort({ createdAt: -1 });
 
   const packages = [];
   let deliveredCount = 0;
@@ -18,6 +28,7 @@ export const getDeliveryManifest = asyncHandler(async (req, res) => {
 
   orders.forEach((ord) => {
     ord.subOrders.forEach((so) => {
+      if (!isAuthorizedForSubOrder(req.user, so)) return;
       const isDelivered = so.status === 'DELIVERED';
       if (isDelivered) deliveredCount++;
       else pendingCount++;
@@ -29,8 +40,8 @@ export const getDeliveryManifest = asyncHandler(async (req, res) => {
         sellerBusinessName: so.sellerBusinessName,
         recipientName: ord.shippingAddress?.fullName || 'Customer',
         recipientPhone: ord.shippingAddress?.phone || '+919876543210',
-        deliveryAddress: `${ord.shippingAddress?.street}, ${ord.shippingAddress?.city}, ${ord.shippingAddress?.state} - ${ord.shippingAddress?.pincode}`,
-        pincode: ord.shippingAddress?.pincode,
+        deliveryAddress: `${ord.shippingAddress?.addressLine1 || ord.shippingAddress?.street}, ${ord.shippingAddress?.city}, ${ord.shippingAddress?.state} - ${ord.shippingAddress?.postalCode || ord.shippingAddress?.pincode}`,
+        pincode: ord.shippingAddress?.postalCode || ord.shippingAddress?.pincode,
         paymentType: ord.paymentMethod === 'COD' ? 'CASH_ON_DELIVERY' : 'PREPAID',
         collectibleAmount: ord.paymentMethod === 'COD' ? so.subtotal + so.shippingFee : 0,
         status: so.status,
@@ -63,6 +74,9 @@ export const verifyDeliveryOtp = asyncHandler(async (req, res) => {
 
   const subOrder = order.subOrders.id(shipmentId);
   if (!subOrder) return sendError(res, 404, 'Shipment not found');
+  if (!isAuthorizedForSubOrder(req.user, subOrder)) {
+    return sendError(res, 403, 'Access denied: Shipment is not assigned to your delivery account');
+  }
 
   const isProd = process.env.NODE_ENV === 'production';
   const expectedOtp = subOrder.shipment?.deliveryOtp;
@@ -112,6 +126,10 @@ export const reportDeliveryFailure = asyncHandler(async (req, res) => {
   if (!order) return sendError(res, 404, 'Shipment not found');
 
   const subOrder = order.subOrders.id(shipmentId);
+  if (!subOrder) return sendError(res, 404, 'Shipment not found');
+  if (!isAuthorizedForSubOrder(req.user, subOrder)) {
+    return sendError(res, 403, 'Access denied: Shipment is not assigned to your delivery account');
+  }
   subOrder.status = 'OUT_FOR_DELIVERY'; // Will retry next run
 
   order.trackingHistory.push({

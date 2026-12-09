@@ -11,6 +11,7 @@ const chatSessionSchema = new mongoose.Schema(
   {
     sessionId: { type: String, required: true, unique: true },
     user: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+    guestSessionId: { type: String, default: null },
     messages: [messageSchema],
     status: { type: String, enum: ['active', 'escalated', 'closed'], default: 'active' },
   },

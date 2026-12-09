@@ -29,7 +29,7 @@ DIRECTIVES:
 4. If the user asks about an existing order, instruct them to provide their order number (e.g. APX-YYYYMM-XXXX).
 `;
 
-export const processChatMessage = async ({ sessionId, message, user }) => {
+export const processChatMessage = async ({ sessionId, message, user, guestSessionId = null }) => {
   const sanitizedInput = (message || '').trim().slice(0, 500);
   if (!sanitizedInput) {
     throw new Error('Message content cannot be empty.');
@@ -39,7 +39,8 @@ export const processChatMessage = async ({ sessionId, message, user }) => {
   if (!session) {
     session = await ChatSession.create({
       sessionId,
-      user: user?._id,
+      user: user?._id || null,
+      guestSessionId: user?._id ? null : guestSessionId,
       messages: [],
     });
   }

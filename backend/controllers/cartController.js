@@ -110,13 +110,28 @@ const formatCartResponse = (cart) => {
   };
 };
 
+const resolveCartOwner = (req) => {
+  if (req.user?._id) {
+    return { userId: req.user._id, guestSessionId: null };
+  }
+  const rawSessionId = String(
+    req.headers['x-guest-session-id'] || req.body?.sessionId || req.query?.sessionId || ''
+  ).trim();
+  if (!rawSessionId || rawSessionId.length < 8 || rawSessionId.toLowerCase() === 'guest-session') {
+    return null;
+  }
+  return { userId: null, guestSessionId: rawSessionId };
+};
+
 // @desc    Get user/guest cart
 // @route   GET /api/v1/cart
 export const getCart = asyncHandler(async (req, res) => {
-  const userId = req.user?._id;
-  const guestSessionId = req.headers['x-guest-session-id'] || req.query.sessionId || 'guest-session';
+  const owner = resolveCartOwner(req);
+  if (!owner) {
+    return sendError(res, 400, 'Authentication or valid X-Guest-Session-Id header is required');
+  }
 
-  const cart = await findOrCreateCart(userId, guestSessionId);
+  const cart = await findOrCreateCart(owner.userId, owner.guestSessionId);
   return sendResponse(res, 200, 'Cart retrieved successfully', formatCartResponse(cart));
 });
 
@@ -147,8 +162,10 @@ const resolveAvailableStock = (product, selectedColor = '', selectedSize = '') =
 // @desc    Add item to cart
 // @route   POST /api/v1/cart/items (and POST /api/v1/cart/add)
 export const addToCart = asyncHandler(async (req, res) => {
-  const userId = req.user?._id;
-  const guestSessionId = req.headers['x-guest-session-id'] || req.body.sessionId || 'guest-session';
+  const owner = resolveCartOwner(req);
+  if (!owner) {
+    return sendError(res, 400, 'Authentication or valid X-Guest-Session-Id header is required');
+  }
   const { productId, productVariantId, quantity = 1, selectedColor = '', selectedSize = '' } = req.body;
 
   const qty = Number(quantity);
@@ -167,9 +184,13 @@ export const addToCart = asyncHandler(async (req, res) => {
     return sendError(res, 400, `${product.title} is currently out of stock`);
   }
 
-  let cart = await findOrCreateCart(userId, guestSessionId);
+  let cart = await findOrCreateCart(owner.userId, owner.guestSessionId);
   if (!cart) {
-    cart = await Cart.create({ user: userId, guestSessionId, items: [] });
+    cart = await Cart.create({
+      user: owner.userId || undefined,
+      guestSessionId: owner.guestSessionId || undefined,
+      items: [],
+    });
   }
 
   const existingIndex = cart.items.findIndex((item) => {
@@ -205,15 +226,17 @@ export const addToCart = asyncHandler(async (req, res) => {
   }
 
   await cart.save();
-  const reloaded = await findOrCreateCart(userId, guestSessionId);
+  const reloaded = await findOrCreateCart(owner.userId, owner.guestSessionId);
   return sendResponse(res, 200, 'Item added to cart successfully', formatCartResponse(reloaded));
 });
 
 // @desc    Update cart item quantity
 // @route   PUT /api/v1/cart/items/:id (and PUT /api/v1/cart/update)
 export const updateCartItem = asyncHandler(async (req, res) => {
-  const userId = req.user?._id;
-  const guestSessionId = req.headers['x-guest-session-id'] || req.body.sessionId || 'guest-session';
+  const owner = resolveCartOwner(req);
+  if (!owner) {
+    return sendError(res, 400, 'Authentication or valid X-Guest-Session-Id header is required');
+  }
   const itemId = req.params.id || req.body.itemId;
   const quantity = Number(req.body.quantity);
 
@@ -221,7 +244,7 @@ export const updateCartItem = asyncHandler(async (req, res) => {
     return sendError(res, 400, 'Valid quantity is required');
   }
 
-  const cart = await findOrCreateCart(userId, guestSessionId);
+  const cart = await findOrCreateCart(owner.userId, owner.guestSessionId);
   if (!cart) return sendError(res, 404, 'Cart not found');
 
   if (quantity <= 0) {
@@ -248,32 +271,36 @@ export const updateCartItem = asyncHandler(async (req, res) => {
   }
 
   await cart.save();
-  const reloaded = await findOrCreateCart(userId, guestSessionId);
+  const reloaded = await findOrCreateCart(owner.userId, owner.guestSessionId);
   return sendResponse(res, 200, 'Cart updated successfully', formatCartResponse(reloaded));
 });
 
 // @desc    Remove item from cart
 // @route   DELETE /api/v1/cart/items/:id (and DELETE /api/v1/cart/remove/:itemId)
 export const removeCartItem = asyncHandler(async (req, res) => {
-  const userId = req.user?._id;
-  const guestSessionId = req.headers['x-guest-session-id'] || req.query.sessionId || 'guest-session';
+  const owner = resolveCartOwner(req);
+  if (!owner) {
+    return sendError(res, 400, 'Authentication or valid X-Guest-Session-Id header is required');
+  }
   const itemId = req.params.id || req.params.itemId;
 
-  const cart = await findOrCreateCart(userId, guestSessionId);
+  const cart = await findOrCreateCart(owner.userId, owner.guestSessionId);
   if (!cart) return sendError(res, 404, 'Cart not found');
 
   cart.items = cart.items.filter((item) => item._id.toString() !== itemId);
   await cart.save();
 
-  const reloaded = await findOrCreateCart(userId, guestSessionId);
+  const reloaded = await findOrCreateCart(owner.userId, owner.guestSessionId);
   return sendResponse(res, 200, 'Item removed from cart', formatCartResponse(reloaded));
 });
 
 // @desc    Apply coupon to cart
 // @route   POST /api/v1/cart/apply-coupon
 export const applyCoupon = asyncHandler(async (req, res) => {
-  const userId = req.user?._id;
-  const guestSessionId = req.headers['x-guest-session-id'] || req.body.sessionId || 'guest-session';
+  const owner = resolveCartOwner(req);
+  if (!owner) {
+    return sendError(res, 400, 'Authentication or valid X-Guest-Session-Id header is required');
+  }
   const { code } = req.body;
 
   if (!code || typeof code !== 'string') return sendError(res, 400, 'Coupon code is required');
@@ -285,7 +312,7 @@ export const applyCoupon = asyncHandler(async (req, res) => {
     return sendError(res, 400, 'This coupon code has expired');
   }
 
-  const cart = await findOrCreateCart(userId, guestSessionId);
+  const cart = await findOrCreateCart(owner.userId, owner.guestSessionId);
   if (!cart || cart.items.length === 0) return sendError(res, 400, 'Cart is empty');
 
   const subtotal = cart.items.reduce(
@@ -305,17 +332,19 @@ export const applyCoupon = asyncHandler(async (req, res) => {
   cart.couponCode = coupon.code;
   await cart.save();
 
-  const reloaded = await findOrCreateCart(userId, guestSessionId);
+  const reloaded = await findOrCreateCart(owner.userId, owner.guestSessionId);
   return sendResponse(res, 200, `Coupon '${coupon.code}' applied! You saved ₹${discount}`, formatCartResponse(reloaded));
 });
 
 // @desc    Clear cart
 // @route   DELETE /api/v1/cart
 export const clearCart = asyncHandler(async (req, res) => {
-  const userId = req.user?._id;
-  const guestSessionId = req.headers['x-guest-session-id'] || req.query.sessionId || 'guest-session';
+  const owner = resolveCartOwner(req);
+  if (!owner) {
+    return sendError(res, 400, 'Authentication or valid X-Guest-Session-Id header is required');
+  }
 
-  const cart = await findOrCreateCart(userId, guestSessionId);
+  const cart = await findOrCreateCart(owner.userId, owner.guestSessionId);
   if (cart) {
     cart.items = [];
     cart.discountAmount = 0;
