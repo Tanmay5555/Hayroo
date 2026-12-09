@@ -11,6 +11,7 @@ import app from './app.js';
 import { connectDB } from './config/db.js';
 import Product from './models/Product.js';
 import { seedDatabase } from './seed.js';
+import { startOrderExpiryScheduler } from './services/orderExpiryJob.js';
 
 const PORT = process.env.PORT || 5000;
 const isProd = process.env.NODE_ENV === 'production';
@@ -26,6 +27,7 @@ if (isProd) {
 }
 
 let server = null;
+let expiryTimer = null;
 
 const startServer = async () => {
   try {
@@ -52,10 +54,18 @@ const startServer = async () => {
   // Guard against slowloris / hung connections
   server.requestTimeout = 30000;
   server.headersTimeout = 35000;
+
+  if (process.env.NODE_ENV !== 'test') {
+    expiryTimer = startOrderExpiryScheduler(5 * 60 * 1000);
+  }
 };
 
 const gracefulShutdown = async (signal) => {
   console.log(`\n🛑 Received ${signal}. Shutting down gracefully...`);
+  if (expiryTimer) {
+    clearInterval(expiryTimer);
+    expiryTimer = null;
+  }
   if (server) {
     server.close(async () => {
       try {
