@@ -57,6 +57,9 @@ export const verifyPhoneOtp = asyncHandler(async (req, res) => {
   if (!user) {
     return sendError(res, 404, 'No account found with this phone number. Request OTP first.');
   }
+  if (user.isActive === false) {
+    return sendError(res, 403, 'Account is suspended. Please contact support.');
+  }
 
   if (user.otpExpiresAt && new Date() > new Date(user.otpExpiresAt)) {
     return sendError(res, 400, 'OTP code has expired. Please request a new code.');
@@ -123,7 +126,7 @@ export const register = asyncHandler(async (req, res) => {
       businessEmail: targetEmail || `${storeSlug}@apexbazaar.com`,
       businessPhone: targetPhone,
       storeSlug,
-      isApproved: true,
+      isApproved: false,
     });
     user.sellerProfileId = seller._id;
     await user.save();
@@ -156,6 +159,9 @@ export const login = asyncHandler(async (req, res) => {
   if (!user || !(await user.comparePassword(password))) {
     return sendError(res, 401, 'Invalid credentials');
   }
+  if (user.isActive === false) {
+    return sendError(res, 403, 'Account is suspended. Please contact support.');
+  }
 
   const { accessToken, refreshToken, user: userPayload } = generateTokens(user);
   setAuthCookies(res, accessToken, refreshToken);
@@ -180,6 +186,10 @@ export const refreshToken = asyncHandler(async (req, res) => {
     const user = await User.findById(decoded.id);
     if (!user) {
       return sendError(res, 401, 'User associated with refresh token not found');
+    }
+    if (user.isActive === false) {
+      clearAuthCookies(res);
+      return sendError(res, 403, 'Account is suspended. Please contact support.');
     }
 
     const { accessToken, refreshToken: newRefreshToken, user: userPayload } = generateTokens(user);
@@ -275,6 +285,9 @@ export const firebaseLogin = asyncHandler(async (req, res) => {
         await user.save();
       }
     } else {
+      if (user.isActive === false) {
+        return sendError(res, 403, 'Account is suspended. Please contact support.');
+      }
       // Link firebaseUid if not set
       if (!user.firebaseUid) {
         user.firebaseUid = uid;

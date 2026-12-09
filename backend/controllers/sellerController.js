@@ -16,7 +16,7 @@ const getSellerProfile = async (userId) => {
       businessEmail: 'vendor@apexbazaar.com',
       businessPhone: '+919876543210',
       storeSlug: `store-${userId.toString().slice(-6)}`,
-      isApproved: true,
+      isApproved: false,
     });
   }
   return profile;
@@ -88,6 +88,10 @@ export const getSellerProducts = asyncHandler(async (req, res) => {
 // @route   POST /api/v1/seller/products
 export const createSellerProduct = asyncHandler(async (req, res) => {
   const profile = await getSellerProfile(req.user._id);
+  const isAdmin = (req.user.role || '').toUpperCase() === 'ADMIN';
+  if (!isAdmin && !profile.isApproved) {
+    return sendError(res, 403, 'Seller account is pending KYC approval before publishing products');
+  }
   const { title, description, price, originalPrice, category, brand, hsnCode, stock, images, imageLight, dynamicAttributes, discountTag } =
     req.body;
 
