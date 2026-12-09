@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import apiClient from '../api/axios';
+import apiClient, { clearStoredSession, getStoredToken } from '../api/axios';
+import { logoutFirebase } from '../utils/firebase';
 import toast from 'react-hot-toast';
 
 const normalizeUser = (u) => {
@@ -15,9 +16,16 @@ const normalizeUser = (u) => {
   };
 };
 
+const persistSessionToken = (token) => {
+  if (token) {
+    localStorage.setItem('apexbazaar_token', token);
+  }
+  localStorage.setItem('hayroo_has_session', '1');
+};
+
 export const useAuthStore = create((set) => ({
   user: null,
-  token: localStorage.getItem('apexbazaar_token') || localStorage.getItem('hayroo_token') || null,
+  token: getStoredToken() || null,
   isLoading: true,
   isAuthModalOpen: false,
   authModalTab: 'otp', // 'otp' | 'login' | 'register'
@@ -25,21 +33,39 @@ export const useAuthStore = create((set) => ({
   setAuthModal: (isOpen, tab = 'otp') => set({ isAuthModalOpen: isOpen, authModalTab: tab }),
 
   fetchUser: async () => {
+    const existingToken = getStoredToken();
+    const hasSession = existingToken || localStorage.getItem('hayroo_has_session') === '1';
+
+    // Skip /auth/me & /auth/refresh completely for unauthenticated guests
+    if (!hasSession) {
+      set({ user: null, token: null, isLoading: false });
+      return;
+    }
+
     set({ isLoading: true });
     try {
-      const res = await apiClient.get('/auth/me');
+      const res = await apiClient.get('/auth/me', { silentError: true });
       const rawUser = res.data.data.user || res.data.data;
-      set({ user: normalizeUser(rawUser), isLoading: false });
-    } catch {
-      set({ user: null, token: null, isLoading: false });
-      localStorage.removeItem('apexbazaar_token');
-      localStorage.removeItem('hayroo_token');
+      set({ user: normalizeUser(rawUser), token: getStoredToken() || existingToken, isLoading: false });
+    } catch (err) {
+      const status = err?.response?.status;
+      if (status === 401 || status === 403) {
+        clearStoredSession();
+        set({ user: null, token: null, isLoading: false });
+      } else {
+        // Do not wipe valid sessions on transient network/5xx cold starts
+        set({ isLoading: false });
+      }
     }
   },
 
   requestPhoneOtp: async (phoneNumber) => {
     try {
-      const res = await apiClient.post('/auth/phone/otp-request', { phoneNumber });
+      const res = await apiClient.post(
+        '/auth/phone/otp-request',
+        { phoneNumber },
+        { silentError: true }
+      );
       toast.success(res.data.data.message || 'Verification code sent via SMS.');
       return res.data.data;
     } catch (err) {
@@ -51,10 +77,15 @@ export const useAuthStore = create((set) => ({
   verifyPhoneOtp: async (phoneNumber, otp) => {
     set({ isLoading: true });
     try {
-      const res = await apiClient.post('/auth/phone/otp-verify', { phoneNumber, otp });
-      const { user, accessToken } = res.data.data;
-      localStorage.setItem('apexbazaar_token', accessToken);
-      set({ user: normalizeUser(user), token: accessToken, isLoading: false, isAuthModalOpen: false });
+      const res = await apiClient.post(
+        '/auth/phone/otp-verify',
+        { phoneNumber, otp },
+        { silentError: true }
+      );
+      const { user, accessToken, token } = res.data.data;
+      const finalToken = accessToken || token;
+      persistSessionToken(finalToken);
+      set({ user: normalizeUser(user), token: finalToken, isLoading: false, isAuthModalOpen: false });
       toast.success(`Welcome to Hayroo, ${user.fullName || 'Shopper'}.`);
       return true;
     } catch (err) {
@@ -67,10 +98,10 @@ export const useAuthStore = create((set) => ({
   login: async (email, password) => {
     set({ isLoading: true });
     try {
-      const res = await apiClient.post('/auth/login', { email, password });
+      const res = await apiClient.post('/auth/login', { email, password }, { silentError: true });
       const { user, accessToken, token } = res.data.data;
       const finalToken = accessToken || token;
-      localStorage.setItem('apexbazaar_token', finalToken);
+      persistSessionToken(finalToken);
       set({ user: normalizeUser(user), token: finalToken, isLoading: false, isAuthModalOpen: false });
       toast.success(`Welcome back, ${user.fullName || user.name || 'Shopper'}.`);
       return true;
@@ -81,21 +112,24 @@ export const useAuthStore = create((set) => ({
     }
   },
 
-  register: async (name, email, password, phone, role = 'CUSTOMER') => {
+  register: async (name, email, password, phone) => {
     set({ isLoading: true });
     try {
-      const res = await apiClient.post('/auth/register', {
-        fullName: name,
-        email,
-        password,
-        phoneNumber: phone,
-        role,
-      });
+      const res = await apiClient.post(
+        '/auth/register',
+        {
+          fullName: name,
+          email,
+          password,
+          phoneNumber: phone,
+        },
+        { silentError: true }
+      );
       const { user, accessToken, token } = res.data.data;
       const finalToken = accessToken || token;
-      localStorage.setItem('apexbazaar_token', finalToken);
+      persistSessionToken(finalToken);
       set({ user: normalizeUser(user), token: finalToken, isLoading: false, isAuthModalOpen: false });
-      toast.success('Account created successfully. Welcome to Hayroo.');
+      toast.success('Account created successfully. Check your email to verify.');
       return true;
     } catch (err) {
       set({ isLoading: false });
@@ -107,14 +141,19 @@ export const useAuthStore = create((set) => ({
   firebaseLogin: async (idToken, targetRole = 'CUSTOMER', profileDetails = {}) => {
     set({ isLoading: true });
     try {
-      const res = await apiClient.post('/auth/firebase-login', {
-        idToken,
-        targetRole,
-        ...profileDetails,
-      });
-      const { user, accessToken } = res.data.data;
-      localStorage.setItem('apexbazaar_token', accessToken);
-      set({ user: normalizeUser(user), token: accessToken, isLoading: false, isAuthModalOpen: false });
+      const res = await apiClient.post(
+        '/auth/firebase-login',
+        {
+          idToken,
+          targetRole,
+          ...profileDetails,
+        },
+        { silentError: true }
+      );
+      const { user, accessToken, token } = res.data.data;
+      const finalToken = accessToken || token;
+      persistSessionToken(finalToken);
+      set({ user: normalizeUser(user), token: finalToken, isLoading: false, isAuthModalOpen: false });
       toast.success(`Welcome to Hayroo, ${user.fullName || 'Shopper'}.`);
       return true;
     } catch (err) {
@@ -165,7 +204,7 @@ export const useAuthStore = create((set) => ({
 
   deleteAddress: async (addressId) => {
     try {
-      const res = await apiClient.delete(`/users/addresses/${addressId}`);
+      const res = await apiClient.delete(`/users/addresses/${addressId}`, { silentError: true });
       const addresses = res.data?.data || [];
       set((state) => ({
         user: state.user ? { ...state.user, addresses } : state.user,
@@ -180,12 +219,12 @@ export const useAuthStore = create((set) => ({
 
   logout: async () => {
     try {
-      await apiClient.post('/auth/logout');
+      await apiClient.post('/auth/logout', {}, { silentError: true });
+      await logoutFirebase();
     } catch {
       // ignore
     }
-    localStorage.removeItem('apexbazaar_token');
-    localStorage.removeItem('hayroo_token');
+    clearStoredSession();
     set({ user: null, token: null });
     toast.success('Signed out successfully');
   },
