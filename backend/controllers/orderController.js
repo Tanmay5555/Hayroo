@@ -169,11 +169,20 @@ export const confirmOrder = asyncHandler(async (req, res) => {
   const {
     items,
     shippingAddress,
-    paymentMethod = 'Razorpay',
+    paymentMethod = 'COD',
     gatewayOrderId,
     gatewayPaymentId,
     couponCode,
   } = req.body;
+
+  // Phase 0 Containment: Reject unverified non-COD payment methods until gateway verification is implemented
+  if (paymentMethod !== 'COD') {
+    return sendError(
+      res,
+      400,
+      'Online payments are temporarily unavailable. Please select Cash on Delivery (COD).'
+    );
+  }
 
   let orderItems = items;
   let activeCouponCode = couponCode;
@@ -357,9 +366,9 @@ export const confirmOrder = asyncHandler(async (req, res) => {
     subOrders,
     items: flattenedItems,
     paymentMethod,
-    paymentStatus: paymentMethod === 'COD' ? 'Pending' : 'Paid',
-    razorpayOrderId: gatewayOrderId || `mock_rzp_${Date.now()}`,
-    razorpayPaymentId: gatewayPaymentId || `pay_mock_${Date.now()}`,
+    paymentStatus: 'Pending',
+    ...(gatewayOrderId ? { razorpayOrderId: gatewayOrderId } : {}),
+    ...(gatewayPaymentId ? { razorpayPaymentId: gatewayPaymentId } : {}),
     subtotal: masterSubtotal,
     discountAmount,
     shippingFee: masterShipping,
