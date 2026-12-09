@@ -8,6 +8,9 @@ import {
   logout,
   getMe,
   firebaseLogin,
+  forgotPassword,
+  resetPassword,
+  verifyEmail,
 } from '../controllers/authController.js';
 import { authenticate } from '../middleware/authMiddleware.js';
 
@@ -18,6 +21,9 @@ router.post('/phone/otp-verify', verifyPhoneOtp);
 router.post('/firebase-login', firebaseLogin);
 router.post('/register', register);
 router.post('/login', login);
+router.post('/forgot-password', forgotPassword);
+router.post('/reset-password', resetPassword);
+router.post('/verify-email', verifyEmail);
 router.post('/refresh', refreshToken);
 router.post('/logout', logout);
 router.get('/me', authenticate, getMe);

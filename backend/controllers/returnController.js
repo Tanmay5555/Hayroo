@@ -1,6 +1,8 @@
 import ReturnRequest from '../models/ReturnRequest.js';
 import Order from '../models/Order.js';
 import SellerProfile from '../models/SellerProfile.js';
+import User from '../models/User.js';
+import { sendOrderCancelledOrReturnEmail } from '../services/notificationService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
 import { restoreProductStock } from '../utils/stockHelper.js';
@@ -64,6 +66,16 @@ export const createReturnRequest = asyncHandler(async (req, res) => {
   // Suspend escrow payout for this sub-order
   subOrder.escrowStatus = 'DISPUTED';
   await order.save();
+
+  if (req.user?.email) {
+    sendOrderCancelledOrReturnEmail({
+      to: req.user.email,
+      fullName: req.user.fullName,
+      orderId,
+      type: 'RETURN_INITIATED',
+      reason: `Return requested for ${item.title}. Reverse AWB: ${reverseAwb}`,
+    }).catch(() => {});
+  }
 
   return sendResponse(res, 201, 'Return request initiated. Reverse pickup scheduled.', returnReq);
 });
@@ -189,5 +201,21 @@ export const verifyReturnAndRefund = asyncHandler(async (req, res) => {
     return approved;
   });
 
-  return sendResponse(res, 200, 'Return approved and customer refund processed', txOutcome.result);
+  const approvedReturn = txOutcome.result;
+  try {
+    const buyer = await User.findById(approvedReturn.userId).select('email fullName');
+    if (buyer?.email) {
+      await sendOrderCancelledOrReturnEmail({
+        to: buyer.email,
+        fullName: buyer.fullName,
+        orderId: approvedReturn.orderId,
+        type: 'RETURN_REFUNDED',
+        reason: `Return verified and refund of ₹${approvedReturn.refundAmount} initiated.`,
+      });
+    }
+  } catch {
+    // Non-blocking notification
+  }
+
+  return sendResponse(res, 200, 'Return approved and customer refund processed', approvedReturn);
 });

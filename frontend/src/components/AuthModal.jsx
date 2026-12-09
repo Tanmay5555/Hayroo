@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { X, Lock, Mail, Phone, Eye, EyeOff } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -283,6 +284,15 @@ export default function AuthModal() {
                 </button>
               </div>
               {loginErrors.password && <p className="form-error">{loginErrors.password.message}</p>}
+              <div className="flex justify-end mt-1">
+                <Link
+                  to="/forgot-password"
+                  onClick={() => setAuthModal(false)}
+                  className="text-[11px] font-medium text-[var(--color-primary)] hover:underline"
+                >
+                  Forgot password?
+                </Link>
+              </div>
             </div>
 
             <button

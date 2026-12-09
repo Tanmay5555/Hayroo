@@ -4,6 +4,11 @@ import Product from '../models/Product.js';
 import Cart from '../models/Cart.js';
 import Coupon from '../models/Coupon.js';
 import SellerProfile from '../models/SellerProfile.js';
+import User from '../models/User.js';
+import {
+  sendOrderCancelledOrReturnEmail,
+  sendOrderConfirmationEmail,
+} from '../services/notificationService.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
 import {
@@ -438,6 +443,14 @@ export const confirmOrder = asyncHandler(async (req, res) => {
       responsePayload.razorpayKey = getPublicRazorpayKey();
     }
 
+    if (!isOnlinePayment && req.user?.email) {
+      await sendOrderConfirmationEmail({
+        to: req.user.email,
+        fullName: req.user.fullName,
+        order: createdOrder,
+      }).catch(() => {});
+    }
+
     return sendResponse(
       res,
       201,
@@ -562,6 +575,21 @@ export const cancelOrder = asyncHandler(async (req, res) => {
     await refundRazorpayPaymentService(existing.razorpayPaymentId, existing.grandTotal).catch((err) => {
       console.error('Razorpay cancel refund error:', err.message);
     });
+  }
+
+  try {
+    const buyer = await User.findById(existing.user).select('email fullName');
+    if (buyer?.email) {
+      await sendOrderCancelledOrReturnEmail({
+        to: buyer.email,
+        fullName: buyer.fullName,
+        orderId: cancelledOrder.orderId,
+        type: 'ORDER_CANCELLED',
+        reason: 'Order cancelled and refund/inventory reversal processed.',
+      });
+    }
+  } catch {
+    // Email failures never fail order cancellation
   }
 
   return sendResponse(res, 200, 'Order cancelled and refund initiated', cancelledOrder);

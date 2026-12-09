@@ -1,6 +1,8 @@
 import Order from '../models/Order.js';
 import SellerProfile from '../models/SellerProfile.js';
 import SellerLedger from '../models/SellerLedger.js';
+import User from '../models/User.js';
+import { sendOrderConfirmationEmail } from './notificationService.js';
 
 /**
  * Credits unsettled escrow balances and writes ledger rows idempotently
@@ -135,6 +137,20 @@ export const settleOnlineOrderPayment = async ({
   }
 
   await creditOrderEscrowIdempotently(updated);
+
+  try {
+    const buyer = await User.findById(updated.user).select('email fullName');
+    if (buyer?.email) {
+      await sendOrderConfirmationEmail({
+        to: buyer.email,
+        fullName: buyer.fullName,
+        order: updated,
+      });
+    }
+  } catch {
+    // Email failure never blocks payment verification
+  }
+
   return { order: updated, alreadyPaid: false };
 };
 

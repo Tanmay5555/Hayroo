@@ -6,6 +6,16 @@ import { sendResponse, sendError } from '../utils/apiResponse.js';
 import { generateTokens, setAuthCookies, clearAuthCookies, verifyRefreshToken } from '../utils/jwt.js';
 import { firebaseAuth } from '../config/firebase.js';
 import { supabaseAdmin } from '../config/supabase.js';
+import {
+  sendEmailVerificationEmail,
+  sendPasswordResetEmail,
+} from '../services/notificationService.js';
+
+const hashToken = (rawToken) =>
+  crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+
+const getClientBaseUrl = () =>
+  (process.env.CLIENT_URL || 'https://hayroo-mocha.vercel.app').replace(/\/+$/, '');
 
 const SELF_REGISTRABLE_ROLES = ['CUSTOMER', 'SELLER'];
 
@@ -112,8 +122,16 @@ export const register = asyncHandler(async (req, res) => {
     email: targetEmail,
     phoneNumber: targetPhone,
     role: finalRole,
-    isEmailVerified: !!targetEmail,
+    isEmailVerified: false,
   });
+
+  let rawVerifyToken = null;
+  if (targetEmail) {
+    rawVerifyToken = crypto.randomBytes(32).toString('hex');
+    user.emailVerificationTokenHash = hashToken(rawVerifyToken);
+    user.emailVerificationExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  }
+
   await user.setPassword(password);
   await user.save();
 
@@ -134,6 +152,16 @@ export const register = asyncHandler(async (req, res) => {
 
   const { accessToken, refreshToken, user: userPayload } = generateTokens(user);
   setAuthCookies(res, accessToken, refreshToken);
+
+  if (targetEmail && rawVerifyToken) {
+    const verifyUrl = `${getClientBaseUrl()}/verify-email?token=${rawVerifyToken}`;
+    sendEmailVerificationEmail({
+      to: targetEmail,
+      fullName: user.fullName,
+      verifyUrl,
+      rawToken: rawVerifyToken,
+    }).catch(() => {});
+  }
 
   return sendResponse(res, 201, 'User registered successfully', {
     accessToken,
@@ -211,6 +239,94 @@ export const refreshToken = asyncHandler(async (req, res) => {
 export const logout = asyncHandler(async (req, res) => {
   clearAuthCookies(res);
   return sendResponse(res, 200, 'Logged out successfully');
+});
+
+// @desc    Request hashed password reset email (always returns generic 200)
+// @route   POST /api/v1/auth/forgot-password
+export const forgotPassword = asyncHandler(async (req, res) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.toLowerCase().trim() : '';
+  const genericMsg = 'If an account exists for this email, a password reset link has been sent.';
+
+  if (!email) {
+    return sendError(res, 400, 'Please provide a valid email address');
+  }
+
+  const user = await User.findOne({ email });
+  if (user && user.isActive !== false) {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    user.resetPasswordTokenHash = hashToken(rawToken);
+    user.resetPasswordExpiresAt = new Date(Date.now() + 30 * 60 * 1000);
+    await user.save();
+
+    const resetUrl = `${getClientBaseUrl()}/reset-password?token=${rawToken}`;
+    await sendPasswordResetEmail({
+      to: user.email,
+      fullName: user.fullName,
+      resetUrl,
+      rawToken,
+    }).catch(() => {});
+  }
+
+  return sendResponse(res, 200, genericMsg, { requested: true });
+});
+
+// @desc    Reset password using single-use hashed token
+// @route   POST /api/v1/auth/reset-password
+export const resetPassword = asyncHandler(async (req, res) => {
+  const { token, password } = req.body;
+  if (!token || typeof token !== 'string') {
+    return sendError(res, 400, 'Valid reset token is required');
+  }
+  if (!password || String(password).length < 8) {
+    return sendError(res, 400, 'Password must be at least 8 characters');
+  }
+
+  const tokenHash = hashToken(token.trim());
+  const user = await User.findOne({
+    resetPasswordTokenHash: tokenHash,
+    resetPasswordExpiresAt: { $gt: new Date() },
+  });
+
+  if (!user) {
+    return sendError(res, 400, 'Invalid or expired password reset token');
+  }
+
+  if (user.isActive === false) {
+    return sendError(res, 403, 'Account is suspended. Please contact support.');
+  }
+
+  await user.setPassword(password);
+  user.resetPasswordTokenHash = null;
+  user.resetPasswordExpiresAt = null;
+  await user.save();
+
+  return sendResponse(res, 200, 'Password has been reset successfully. You can now sign in.');
+});
+
+// @desc    Verify email ownership via single-use token
+// @route   POST /api/v1/auth/verify-email
+export const verifyEmail = asyncHandler(async (req, res) => {
+  const rawToken = req.body?.token || req.query?.token;
+  if (!rawToken || typeof rawToken !== 'string') {
+    return sendError(res, 400, 'Verification token is required');
+  }
+
+  const tokenHash = hashToken(rawToken.trim());
+  const user = await User.findOne({
+    emailVerificationTokenHash: tokenHash,
+    emailVerificationExpiresAt: { $gt: new Date() },
+  });
+
+  if (!user) {
+    return sendError(res, 400, 'Invalid or expired email verification token');
+  }
+
+  user.isEmailVerified = true;
+  user.emailVerificationTokenHash = null;
+  user.emailVerificationExpiresAt = null;
+  await user.save();
+
+  return sendResponse(res, 200, 'Email verified successfully');
 });
 
 // @desc    Get current user profile
