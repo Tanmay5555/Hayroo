@@ -17,6 +17,7 @@ import toast from 'react-hot-toast';
 import { useCartStore } from '../store/useCartStore';
 import { useAuthStore } from '../store/useAuthStore';
 import ConfirmationModal from '../components/ConfirmationModal';
+import PincodeChecker from '../components/PincodeChecker';
 import apiClient from '../api/axios';
 import { useSeo } from '../hooks/useSeo';
 import { getUtmParameters, clearUtmParameters } from '../utils/utmTracker';
@@ -25,10 +26,10 @@ import { trackBeginCheckout, trackPurchase } from '../utils/analytics';
 const addressSchema = z.object({
   fullName: z.string().min(2, 'Full name is required (minimum 2 letters)'),
   phone: z.string().regex(/^[0-9]{10}$/, 'Enter a valid 10-digit mobile number'),
-  street: z.string().min(5, 'Street address is required'),
+  addressLine1: z.string().min(5, 'Street address is required'),
   city: z.string().min(2, 'City is required'),
   state: z.string().min(2, 'State is required'),
-  pincode: z.string().regex(/^[0-9]{6}$/, 'Enter a valid 6-digit postal pincode'),
+  postalCode: z.string().regex(/^[1-9][0-9]{5}$/, 'Enter a valid 6-digit Indian postal pincode'),
 });
 
 const loadRazorpaySdk = () => {
@@ -64,6 +65,8 @@ export default function CheckoutPage() {
     clearCart,
   } = useCartStore();
 
+  const [selectedAddressId, setSelectedAddressId] = useState(null);
+  const [pincodePreview, setPincodePreview] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('COD'); // 'COD' | 'Razorpay'
   const [isProcessing, setIsProcessing] = useState(false);
   const [pendingOnlineOrder, setPendingOnlineOrder] = useState(null);
@@ -88,22 +91,79 @@ export default function CheckoutPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const defaultSavedAddress =
+    user?.addresses?.find((a) => a.isDefault) || user?.addresses?.[0] || null;
+  const normalizedUserPhone = String(user?.phoneNumber || user?.phone || '')
+    .replace(/\D/g, '')
+    .slice(-10);
+
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    reset,
+    formState: { errors, isDirty },
     getValues,
   } = useForm({
     resolver: zodResolver(addressSchema),
     defaultValues: {
-      fullName: user?.name || '',
-      phone: user?.phone || '9876543210',
-      street: user?.addresses?.[0]?.street || '123 High Street, MG Road',
-      city: user?.addresses?.[0]?.city || 'Bengaluru',
-      state: user?.addresses?.[0]?.state || 'Karnataka',
-      pincode: user?.addresses?.[0]?.pincode || '560001',
+      fullName: defaultSavedAddress?.fullName || user?.fullName || user?.name || '',
+      phone:
+        String(defaultSavedAddress?.phoneNumber || normalizedUserPhone || '')
+          .replace(/\D/g, '')
+          .slice(-10),
+      addressLine1: defaultSavedAddress?.addressLine1 || defaultSavedAddress?.street || '',
+      city: defaultSavedAddress?.city || '',
+      state: defaultSavedAddress?.state || '',
+      postalCode: defaultSavedAddress?.postalCode || defaultSavedAddress?.pincode || '',
     },
   });
+
+  // Populate saved address once user profile hydrates (without clobbering manual edits)
+  React.useEffect(() => {
+    if (!user || isDirty) return;
+    const preferred = user.addresses?.find((a) => a.isDefault) || user.addresses?.[0];
+    if (preferred) {
+      const zip = preferred.postalCode || preferred.pincode || '';
+      setSelectedAddressId(preferred._id || null);
+      setPincodePreview(zip);
+      reset({
+        fullName: preferred.fullName || user.fullName || user.name || '',
+        phone: String(preferred.phoneNumber || user.phoneNumber || user.phone || '')
+          .replace(/\D/g, '')
+          .slice(-10),
+        addressLine1: preferred.addressLine1 || preferred.street || '',
+        city: preferred.city || '',
+        state: preferred.state || '',
+        postalCode: zip,
+      });
+    } else if (user.fullName || user.name) {
+      setPincodePreview('');
+      reset({
+        fullName: user.fullName || user.name || '',
+        phone: String(user.phoneNumber || user.phone || '').replace(/\D/g, '').slice(-10),
+        addressLine1: '',
+        city: '',
+        state: '',
+        postalCode: '',
+      });
+    }
+  }, [user, isDirty, reset]);
+
+  const handleSelectSavedAddress = (addr) => {
+    const zip = addr.postalCode || addr.pincode || '';
+    setSelectedAddressId(addr._id || null);
+    setPincodePreview(zip);
+    reset({
+      fullName: addr.fullName || user?.fullName || user?.name || '',
+      phone: String(addr.phoneNumber || user?.phoneNumber || user?.phone || '')
+        .replace(/\D/g, '')
+        .slice(-10),
+      addressLine1: addr.addressLine1 || addr.street || '',
+      city: addr.city || '',
+      state: addr.state || '',
+      postalCode: zip,
+    });
+  };
 
   // Triggered when form passes Zod validation
   const onFormSubmitValid = () => {
@@ -209,7 +269,17 @@ export default function CheckoutPage() {
     setIsConfirmOrderModalOpen(false);
     setIsProcessing(true);
     setPaymentFailureMsg('');
-    const shippingAddress = getValues();
+    const formAddr = getValues();
+    const shippingAddress = {
+      fullName: formAddr.fullName,
+      phone: formAddr.phone,
+      addressLine1: formAddr.addressLine1,
+      street: formAddr.addressLine1,
+      city: formAddr.city,
+      state: formAddr.state,
+      postalCode: formAddr.postalCode,
+      pincode: formAddr.postalCode,
+    };
 
     try {
       const utmData = getUtmParameters();
@@ -353,10 +423,51 @@ export default function CheckoutPage() {
               1. Delivery Address
             </h2>
 
+            {user?.addresses?.length > 0 && (
+              <div className="space-y-2 pb-2 border-b border-[var(--color-border)]">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] block">
+                  Saved Addresses
+                </span>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  {user.addresses.map((addr, idx) => {
+                    const isSelected = selectedAddressId && addr._id === selectedAddressId;
+                    return (
+                      <button
+                        key={addr._id || idx}
+                        type="button"
+                        onClick={() => handleSelectSavedAddress(addr)}
+                        className={`text-left p-3 rounded-md border text-xs transition-colors ${
+                          isSelected
+                            ? 'border-[var(--color-primary)] bg-[var(--color-bg-subtle)]'
+                            : 'border-[var(--color-border)] bg-[var(--color-card)] hover:border-[var(--color-primary)]/50'
+                        }`}
+                      >
+                        <div className="font-bold text-[var(--color-text)] flex items-center justify-between gap-2">
+                          <span className="truncate">{addr.fullName || user.fullName || `Address #${idx + 1}`}</span>
+                          {addr.isDefault && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-[var(--color-primary)]/10 text-[var(--color-primary)] shrink-0">
+                              Default
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-[var(--color-text-muted)] truncate mt-0.5">
+                          {addr.addressLine1 || addr.street}
+                        </p>
+                        <p className="text-[11px] text-[var(--color-text-subtle)]">
+                          {addr.city}, {addr.state} - {addr.postalCode || addr.pincode}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="form-group sm:col-span-1">
-                <label className="form-label form-label-required text-xs">Recipient Full Name</label>
+                <label htmlFor="checkout-fullName" className="form-label form-label-required text-xs">Recipient Full Name</label>
                 <input
+                  id="checkout-fullName"
                   type="text"
                   placeholder="e.g. Ramesh Kumar"
                   {...register('fullName')}
@@ -367,9 +478,11 @@ export default function CheckoutPage() {
               </div>
 
               <div className="form-group sm:col-span-1">
-                <label className="form-label form-label-required text-xs">10-Digit Mobile Number</label>
+                <label htmlFor="checkout-phone" className="form-label form-label-required text-xs">10-Digit Mobile Number</label>
                 <input
+                  id="checkout-phone"
                   type="tel"
+                  inputMode="numeric"
                   placeholder="e.g. 9876543210"
                   {...register('phone')}
                   aria-invalid={errors.phone ? 'true' : 'false'}
@@ -379,20 +492,22 @@ export default function CheckoutPage() {
               </div>
 
               <div className="form-group sm:col-span-2">
-                <label className="form-label form-label-required text-xs">Street Address / House No / Apartment</label>
+                <label htmlFor="checkout-addressLine1" className="form-label form-label-required text-xs">Street Address / House No / Apartment</label>
                 <input
+                  id="checkout-addressLine1"
                   type="text"
                   placeholder="Flat No, Building, Landmark, Street"
-                  {...register('street')}
-                  aria-invalid={errors.street ? 'true' : 'false'}
+                  {...register('addressLine1')}
+                  aria-invalid={errors.addressLine1 ? 'true' : 'false'}
                   className="form-input text-xs"
                 />
-                {errors.street && <p className="form-error">{errors.street.message}</p>}
+                {errors.addressLine1 && <p className="form-error">{errors.addressLine1.message}</p>}
               </div>
 
               <div className="form-group">
-                <label className="form-label form-label-required text-xs">City</label>
+                <label htmlFor="checkout-city" className="form-label form-label-required text-xs">City</label>
                 <input
+                  id="checkout-city"
                   type="text"
                   placeholder="City"
                   {...register('city')}
@@ -403,8 +518,9 @@ export default function CheckoutPage() {
               </div>
 
               <div className="form-group">
-                <label className="form-label form-label-required text-xs">State</label>
+                <label htmlFor="checkout-state" className="form-label form-label-required text-xs">State</label>
                 <input
+                  id="checkout-state"
                   type="text"
                   placeholder="State"
                   {...register('state')}
@@ -414,16 +530,22 @@ export default function CheckoutPage() {
                 {errors.state && <p className="form-error">{errors.state.message}</p>}
               </div>
 
-              <div className="form-group sm:col-span-2">
-                <label className="form-label form-label-required text-xs">6-Digit Postal Pincode</label>
+              <div className="form-group sm:col-span-2 space-y-2">
+                <label htmlFor="checkout-postalCode" className="form-label form-label-required text-xs">6-Digit Postal Pincode</label>
                 <input
+                  id="checkout-postalCode"
                   type="text"
-                  placeholder="e.g. 560001"
-                  {...register('pincode')}
-                  aria-invalid={errors.pincode ? 'true' : 'false'}
+                  inputMode="numeric"
+                  maxLength={6}
+                  placeholder="e.g. 560038"
+                  {...register('postalCode', {
+                    onChange: (e) => setPincodePreview(e.target.value.replace(/\D/g, '').slice(0, 6)),
+                  })}
+                  aria-invalid={errors.postalCode ? 'true' : 'false'}
                   className="form-input text-xs"
                 />
-                {errors.pincode && <p className="form-error">{errors.pincode.message}</p>}
+                {errors.postalCode && <p className="form-error">{errors.postalCode.message}</p>}
+                <PincodeChecker compact initialPincode={pincodePreview || defaultSavedAddress?.postalCode || ''} />
               </div>
             </div>
           </div>
