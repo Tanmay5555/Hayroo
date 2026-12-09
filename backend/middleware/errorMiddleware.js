@@ -40,7 +40,7 @@ export const errorHandler = (err, req, res, next) => {
     message = 'Uploaded file exceeds the 5MB size limit';
   }
 
-  if (isProd && statusCode === 500) {
+  if (isProd && statusCode >= 500) {
     message = 'Internal Server Error';
   }
 
