@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { ShoppingBag, Trash2, ArrowRight, Tag, ShieldCheck, Check } from 'lucide-react';
-import { useCartStore } from '../store/useCartStore';
+import { resolveCartItemStock, useCartStore } from '../store/useCartStore';
 import ConfirmationModal from '../components/ConfirmationModal';
 import toast from 'react-hot-toast';
 import { useSeo } from '../hooks/useSeo';
@@ -118,11 +118,15 @@ export default function CartPage() {
           {cartItems.map((item) => {
             const product = item.product || item;
             const itemId = item._id || item.id || product._id || product.id;
+            const displayColor = item.selectedColor || item.color;
+            const displaySize = item.selectedSize || item.size;
+            const stockLimit = resolveCartItemStock(product, displayColor, displaySize);
+            const isAtStockLimit = (item.quantity || 1) >= stockLimit;
             return (
-              <div key={itemId} className="p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-4">
+              <div key={`${itemId}-${displayColor || ''}-${displaySize || ''}`} className="p-4 sm:p-5 flex flex-col sm:flex-row items-center gap-4">
                 <img
                   src={product.imageLight || '/favicon.svg'}
-                  alt=""
+                  alt={product.title || 'Cart product image'}
                   className="w-20 h-20 object-contain rounded-md bg-[var(--color-bg-subtle)] p-2 shrink-0 border border-[var(--color-border)]"
                 />
 
@@ -137,9 +141,9 @@ export default function CartPage() {
                     {product.title}
                   </Link>
 
-                  {(item.color || item.size) && (
+                  {(displayColor || displaySize) && (
                     <p className="text-xs text-[var(--color-text-subtle)]">
-                      {item.color && `Color: ${item.color}`} {item.size && `• Variant: ${item.size}`}
+                      {displayColor && `Color: ${displayColor}`} {displaySize && `• Variant: ${displaySize}`}
                     </p>
                   )}
 
@@ -165,8 +169,10 @@ export default function CartPage() {
                     <button
                       type="button"
                       onClick={() => updateQuantity(itemId, (item.quantity || 1) + 1)}
+                      disabled={isAtStockLimit}
                       aria-label="Increase quantity"
-                      className="w-7 h-7 text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-text)] flex items-center justify-center"
+                      title={isAtStockLimit ? `Max stock (${stockLimit}) reached` : 'Increase quantity'}
+                      className="w-7 h-7 text-xs font-bold text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center"
                     >
                       +
                     </button>

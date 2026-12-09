@@ -1,7 +1,18 @@
 import { create } from 'zustand';
 import apiClient, { clearStoredSession, getStoredToken } from '../api/axios';
 import { logoutFirebase } from '../utils/firebase';
+import { useCartStore } from './useCartStore';
+import { useWishlistStore } from './useWishlistStore';
 import toast from 'react-hot-toast';
+
+const syncCommerceStores = () => {
+  try {
+    useCartStore.getState().fetchCart();
+    useWishlistStore.getState().fetchWishlist();
+  } catch {
+    // ignore background sync failures
+  }
+};
 
 const normalizeUser = (u) => {
   if (!u) return null;
@@ -86,6 +97,7 @@ export const useAuthStore = create((set) => ({
       const finalToken = accessToken || token;
       persistSessionToken(finalToken);
       set({ user: normalizeUser(user), token: finalToken, isLoading: false, isAuthModalOpen: false });
+      syncCommerceStores();
       toast.success(`Welcome to Hayroo, ${user.fullName || 'Shopper'}.`);
       return true;
     } catch (err) {
@@ -103,6 +115,7 @@ export const useAuthStore = create((set) => ({
       const finalToken = accessToken || token;
       persistSessionToken(finalToken);
       set({ user: normalizeUser(user), token: finalToken, isLoading: false, isAuthModalOpen: false });
+      syncCommerceStores();
       toast.success(`Welcome back, ${user.fullName || user.name || 'Shopper'}.`);
       return true;
     } catch (err) {
@@ -129,6 +142,7 @@ export const useAuthStore = create((set) => ({
       const finalToken = accessToken || token;
       persistSessionToken(finalToken);
       set({ user: normalizeUser(user), token: finalToken, isLoading: false, isAuthModalOpen: false });
+      syncCommerceStores();
       toast.success('Account created successfully. Check your email to verify.');
       return true;
     } catch (err) {
@@ -154,6 +168,7 @@ export const useAuthStore = create((set) => ({
       const finalToken = accessToken || token;
       persistSessionToken(finalToken);
       set({ user: normalizeUser(user), token: finalToken, isLoading: false, isAuthModalOpen: false });
+      syncCommerceStores();
       toast.success(`Welcome to Hayroo, ${user.fullName || 'Shopper'}.`);
       return true;
     } catch (err) {
@@ -225,6 +240,8 @@ export const useAuthStore = create((set) => ({
       // ignore
     }
     clearStoredSession();
+    useCartStore.getState().clearLocalCart();
+    useWishlistStore.getState().clearLocalWishlist();
     set({ user: null, token: null });
     toast.success('Signed out successfully');
   },

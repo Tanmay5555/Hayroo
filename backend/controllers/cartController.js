@@ -123,12 +123,36 @@ export const getCart = asyncHandler(async (req, res) => {
   return sendResponse(res, 200, 'Cart retrieved successfully', formatCartResponse(cart));
 });
 
+const normalizeVariantAttr = (value) => String(value || '').trim().toLowerCase();
+
+const resolveAvailableStock = (product, selectedColor = '', selectedSize = '') => {
+  if (!product) return 0;
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+  if (variants.length > 0 && (selectedColor || selectedSize)) {
+    const targetColor = normalizeVariantAttr(selectedColor);
+    const targetSize = normalizeVariantAttr(selectedSize);
+    const matched = variants.find((v) => {
+      if (v.isActive === false) return false;
+      const attrs = v.attributes || {};
+      const vColor = normalizeVariantAttr(attrs.color || attrs.Color || v.color);
+      const vSize = normalizeVariantAttr(attrs.size || attrs.Size || v.size);
+      const colorMatches = !targetColor || vColor === targetColor;
+      const sizeMatches = !targetSize || vSize === targetSize;
+      return colorMatches && sizeMatches;
+    });
+    if (matched) {
+      return Math.max(0, Number(matched.stock ?? 0));
+    }
+  }
+  return Math.max(0, Number(product.stock ?? 0));
+};
+
 // @desc    Add item to cart
 // @route   POST /api/v1/cart/items (and POST /api/v1/cart/add)
 export const addToCart = asyncHandler(async (req, res) => {
   const userId = req.user?._id;
   const guestSessionId = req.headers['x-guest-session-id'] || req.body.sessionId || 'guest-session';
-  const { productId, productVariantId, quantity = 1, selectedColor, selectedSize } = req.body;
+  const { productId, productVariantId, quantity = 1, selectedColor = '', selectedSize = '' } = req.body;
 
   const qty = Number(quantity);
   if (!Number.isInteger(qty) || qty < 1 || qty > 99) {
@@ -139,23 +163,45 @@ export const addToCart = asyncHandler(async (req, res) => {
   const product = await Product.findById(targetId);
   if (!product) return sendError(res, 404, 'Product not found');
 
+  const normColor = String(selectedColor || '').trim();
+  const normSize = String(selectedSize || '').trim();
+  const availableStock = resolveAvailableStock(product, normColor, normSize);
+  if (availableStock <= 0) {
+    return sendError(res, 400, `${product.title} is currently out of stock`);
+  }
+
   let cart = await findOrCreateCart(userId, guestSessionId);
   if (!cart) {
     cart = await Cart.create({ user: userId, guestSessionId, items: [] });
   }
 
-  const existingIndex = cart.items.findIndex(
-    (item) => item.product?._id?.toString() === targetId || item.product?.toString() === targetId
-  );
+  const existingIndex = cart.items.findIndex((item) => {
+    const itemProdId = item.product?._id?.toString() || item.product?.toString();
+    return (
+      itemProdId === targetId.toString() &&
+      String(item.selectedColor || '').trim() === normColor &&
+      String(item.selectedSize || '').trim() === normSize
+    );
+  });
+
+  const existingQty = existingIndex > -1 ? cart.items[existingIndex].quantity : 0;
+  const desiredQty = existingQty + qty;
+  if (desiredQty > availableStock) {
+    return sendError(
+      res,
+      400,
+      `Only ${availableStock} unit(s) available in stock for ${product.title}`
+    );
+  }
 
   if (existingIndex > -1) {
-    cart.items[existingIndex].quantity = Math.min(99, cart.items[existingIndex].quantity + qty);
+    cart.items[existingIndex].quantity = Math.min(99, desiredQty);
   } else {
     cart.items.push({
       product: targetId,
-      quantity: qty,
-      selectedColor: selectedColor || '',
-      selectedSize: selectedSize || '',
+      quantity: Math.min(99, desiredQty),
+      selectedColor: normColor,
+      selectedSize: normSize,
       price: product.price,
       imageLight: product.imageLight,
     });
@@ -184,10 +230,24 @@ export const updateCartItem = asyncHandler(async (req, res) => {
   if (quantity <= 0) {
     cart.items = cart.items.filter((item) => item._id.toString() !== itemId);
   } else {
-    const item = cart.items.find((item) => item._id.toString() === itemId);
-    if (item) {
-      item.quantity = Math.min(99, Math.floor(quantity));
+    const item = cart.items.find((entry) => entry._id.toString() === itemId);
+    if (!item) {
+      return sendError(res, 404, 'Cart item not found');
     }
+    const availableStock = resolveAvailableStock(
+      item.product,
+      item.selectedColor,
+      item.selectedSize
+    );
+    const targetQty = Math.min(99, Math.floor(quantity));
+    if (targetQty > availableStock) {
+      return sendError(
+        res,
+        400,
+        `Only ${availableStock} unit(s) available in stock`
+      );
+    }
+    item.quantity = targetQty;
   }
 
   await cart.save();

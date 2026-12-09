@@ -8,6 +8,8 @@ export const useWishlistStore = create((set, get) => ({
 
   setWishlistDrawerOpen: (isOpen) => set({ isWishlistDrawerOpen: isOpen }),
 
+  clearLocalWishlist: () => set({ wishlistItems: [], isWishlistDrawerOpen: false }),
+
   fetchWishlist: async () => {
     const token = localStorage.getItem('apexbazaar_token') || localStorage.getItem('hayroo_token');
     if (!token) {
@@ -42,9 +44,10 @@ export const useWishlistStore = create((set, get) => ({
     if (!token) return;
 
     try {
-      await apiClient.post('/wishlist/toggle', { productId });
+      await apiClient.post('/wishlist/toggle', { productId }, { silentError: true });
     } catch {
-      // keep optimistic
+      set({ wishlistItems: current });
+      toast.error('Failed to update wishlist');
     }
   },
 

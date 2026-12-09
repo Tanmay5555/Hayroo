@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X, Trash2, ShoppingBag, ArrowRight, Tag, ShieldCheck, Check, AlertCircle } from 'lucide-react';
-import { useCartStore } from '../store/useCartStore';
+import { resolveCartItemStock, useCartStore } from '../store/useCartStore';
 import ConfirmationModal from './ConfirmationModal';
 import toast from 'react-hot-toast';
 import { trackRemoveFromCart } from '../utils/analytics';
@@ -171,20 +171,24 @@ export default function CartDrawer() {
               cartItems.map((item) => {
                 const product = item.product || item;
                 const itemId = item._id || item.id || product._id || product.id;
+                const displayColor = item.selectedColor || item.color;
+                const displaySize = item.selectedSize || item.size;
+                const stockLimit = resolveCartItemStock(product, displayColor, displaySize);
+                const isAtStockLimit = (item.quantity || 1) >= stockLimit;
                 return (
-                  <div key={itemId} className="pt-3.5 first:pt-0 flex gap-3.5 items-start">
+                  <div key={`${itemId}-${displayColor || ''}-${displaySize || ''}`} className="pt-3.5 first:pt-0 flex gap-3.5 items-start">
                     <img
                       src={product.imageLight || '/favicon.svg'}
-                      alt=""
+                      alt={product.title || 'Cart product image'}
                       className="w-16 h-16 object-contain rounded-md bg-[var(--color-bg-subtle)] p-1.5 shrink-0 border border-[var(--color-border)]"
                     />
 
                     <div className="flex-1 min-w-0 space-y-1">
                       <p className="text-xs font-bold text-[var(--color-text)] truncate">{product.title}</p>
                       
-                      {(item.color || item.size) && (
+                      {(displayColor || displaySize) && (
                         <p className="text-[11px] text-[var(--color-text-subtle)]">
-                          {item.color && `Color: ${item.color}`} {item.size && `• Size: ${item.size}`}
+                          {displayColor && `Color: ${displayColor}`} {displaySize && `• Size: ${displaySize}`}
                         </p>
                       )}
 
@@ -207,8 +211,10 @@ export default function CartDrawer() {
                           <button
                             type="button"
                             onClick={() => updateQuantity(itemId, (item.quantity || 1) + 1)}
-                            className="w-6 h-6 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] flex items-center justify-center"
+                            disabled={isAtStockLimit}
+                            className="w-6 h-6 text-xs text-[var(--color-text-muted)] hover:text-[var(--color-text)] disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center"
                             aria-label="Increase quantity"
+                            title={isAtStockLimit ? `Max stock (${stockLimit}) reached` : 'Increase quantity'}
                           >
                             +
                           </button>

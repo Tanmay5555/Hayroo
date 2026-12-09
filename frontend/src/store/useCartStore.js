@@ -2,6 +2,30 @@ import { create } from 'zustand';
 import apiClient from '../api/axios';
 import toast from 'react-hot-toast';
 
+const normalizeAttr = (value) => String(value || '').trim().toLowerCase();
+
+export const resolveCartItemStock = (product, selectedColor = '', selectedSize = '') => {
+  if (!product) return 99;
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+  if (variants.length > 0 && (selectedColor || selectedSize)) {
+    const targetColor = normalizeAttr(selectedColor);
+    const targetSize = normalizeAttr(selectedSize);
+    const matched = variants.find((v) => {
+      if (v.isActive === false) return false;
+      const attrs = v.attributes || {};
+      const vColor = normalizeAttr(attrs.color || attrs.Color || v.color);
+      const vSize = normalizeAttr(attrs.size || attrs.Size || v.size);
+      return (!targetColor || vColor === targetColor) && (!targetSize || vSize === targetSize);
+    });
+    if (matched && Number.isFinite(Number(matched.stock))) {
+      return Math.max(0, Number(matched.stock));
+    }
+  }
+  return product.stock !== undefined && product.stock !== null
+    ? Math.max(0, Number(product.stock))
+    : 99;
+};
+
 export const useCartStore = create((set, get) => ({
   cartItems: [], // array of { _id, product: {...}, quantity, selectedColor, selectedSize, price }
   appliedCoupon: null,
@@ -10,10 +34,13 @@ export const useCartStore = create((set, get) => ({
 
   setCartDrawerOpen: (isOpen) => set({ isCartDrawerOpen: isOpen }),
 
+  clearLocalCart: () =>
+    set({ cartItems: [], appliedCoupon: null, isCartDrawerOpen: false }),
+
   fetchCart: async () => {
     set({ isLoading: true });
     try {
-      const res = await apiClient.get('/cart');
+      const res = await apiClient.get('/cart', { silentError: true });
       const cartData = res.data.data;
       if (cartData && Array.isArray(cartData.items)) {
         const persistedCoupon = cartData.couponCode
@@ -24,7 +51,7 @@ export const useCartStore = create((set, get) => ({
             }
           : cartData.coupon || null;
         set({
-          cartItems: cartData.items.filter(item => item.product != null),
+          cartItems: cartData.items.filter((item) => item.product != null),
           appliedCoupon: persistedCoupon,
           isLoading: false,
         });
@@ -38,46 +65,71 @@ export const useCartStore = create((set, get) => ({
 
   addToCart: async (product, quantity = 1, selectedColor = '', selectedSize = '') => {
     const productId = product._id || product.id;
-    toast.success(`Added "${product.title}" to cart.`);
+    const normColor = String(selectedColor || '').trim();
+    const normSize = String(selectedSize || '').trim();
+    const availableStock = resolveCartItemStock(product, normColor, normSize);
 
-    // Optimistic local update
-    const currentItems = get().cartItems;
-    const existingIndex = currentItems.findIndex(
-      (item) => (item.product?._id || item.product?.id || item.product) === productId
-    );
+    if (availableStock <= 0) {
+      toast.error(`${product.title} is currently out of stock.`);
+      return false;
+    }
 
-    let updated = [...currentItems];
+    const previousItems = get().cartItems;
+    const existingIndex = previousItems.findIndex((item) => {
+      const itemProdId = item.product?._id || item.product?.id || item.product;
+      return (
+        itemProdId === productId &&
+        String(item.selectedColor || '').trim() === normColor &&
+        String(item.selectedSize || '').trim() === normSize
+      );
+    });
+
+    const existingQty = existingIndex > -1 ? previousItems[existingIndex].quantity : 0;
+    const targetQty = existingQty + quantity;
+    if (targetQty > availableStock) {
+      toast.error(`Only ${availableStock} unit(s) available in stock.`);
+      return false;
+    }
+
+    const updated = [...previousItems];
     if (existingIndex > -1) {
       updated[existingIndex] = {
         ...updated[existingIndex],
-        quantity: updated[existingIndex].quantity + quantity,
+        quantity: targetQty,
       };
     } else {
       updated.push({
         _id: `temp-${Date.now()}`,
         product,
         quantity,
-        selectedColor,
-        selectedSize,
+        selectedColor: normColor,
+        selectedSize: normSize,
         price: product.price,
       });
     }
 
     set({ cartItems: updated, isCartDrawerOpen: true });
 
-    // Sync with backend API
     try {
-      const res = await apiClient.post('/cart/add', {
-        productId,
-        quantity,
-        selectedColor,
-        selectedSize,
-      });
+      const res = await apiClient.post(
+        '/cart/add',
+        {
+          productId,
+          quantity,
+          selectedColor: normColor,
+          selectedSize: normSize,
+        },
+        { silentError: true }
+      );
       if (res.data.data?.items) {
-        set({ cartItems: res.data.data.items.filter(i => i.product != null) });
+        set({ cartItems: res.data.data.items.filter((i) => i.product != null) });
       }
-    } catch {
-      // Keep optimistic update or retry
+      toast.success(`Added "${product.title}" to cart.`);
+      return true;
+    } catch (err) {
+      set({ cartItems: previousItems });
+      toast.error(err.response?.data?.message || 'Unable to add item to cart.');
+      return false;
     }
   },
 
@@ -86,35 +138,60 @@ export const useCartStore = create((set, get) => ({
       return get().removeItem(itemId);
     }
 
-    set((state) => ({
-      cartItems: state.cartItems.map((item) =>
+    const previousItems = get().cartItems;
+    const targetItem = previousItems.find((item) => item._id === itemId);
+    if (targetItem) {
+      const availableStock = resolveCartItemStock(
+        targetItem.product,
+        targetItem.selectedColor,
+        targetItem.selectedSize
+      );
+      if (newQty > availableStock) {
+        toast.error(`Only ${availableStock} unit(s) available in stock.`);
+        return false;
+      }
+    }
+
+    set({
+      cartItems: previousItems.map((item) =>
         item._id === itemId ? { ...item, quantity: newQty } : item
       ),
-    }));
+    });
 
     try {
-      const res = await apiClient.put(`/cart/items/${itemId}`, { quantity: newQty });
+      const res = await apiClient.put(
+        `/cart/items/${itemId}`,
+        { quantity: newQty },
+        { silentError: true }
+      );
       if (res.data.data?.items) {
-        set({ cartItems: res.data.data.items.filter(i => i.product != null) });
+        set({ cartItems: res.data.data.items.filter((i) => i.product != null) });
       }
-    } catch {
-      // ignore error
+      return true;
+    } catch (err) {
+      set({ cartItems: previousItems });
+      toast.error(err.response?.data?.message || 'Could not update item quantity.');
+      return false;
     }
   },
 
   removeItem: async (itemId) => {
-    set((state) => ({
-      cartItems: state.cartItems.filter((item) => item._id !== itemId),
-    }));
-    toast.success('Item removed from cart');
+    const previousItems = get().cartItems;
+    set({
+      cartItems: previousItems.filter((item) => item._id !== itemId),
+    });
 
     try {
-      const res = await apiClient.delete(`/cart/items/${itemId}`);
+      const res = await apiClient.delete(`/cart/items/${itemId}`, { silentError: true });
       if (res.data.data?.items) {
-        set({ cartItems: res.data.data.items.filter(i => i.product != null) });
+        set({ cartItems: res.data.data.items.filter((i) => i.product != null) });
       }
-    } catch {
-      // ignore error
+      toast.success('Item removed from cart');
+      return true;
+    } catch (err) {
+      set({ cartItems: previousItems });
+      toast.error(err.response?.data?.message || 'Could not remove item from cart.');
+      return false;
     }
   },
 
