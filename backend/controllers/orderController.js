@@ -6,9 +6,21 @@ import Coupon from '../models/Coupon.js';
 import SellerProfile from '../models/SellerProfile.js';
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { sendResponse, sendError } from '../utils/apiResponse.js';
-import { createRazorpayOrderService, getPublicRazorpayKey } from '../services/razorpayService.js';
-import { creditOrderEscrowIdempotently } from '../services/escrowService.js';
+import {
+  createRazorpayOrderService,
+  getPublicRazorpayKey,
+  refundRazorpayPaymentService,
+} from '../services/razorpayService.js';
+import {
+  creditOrderEscrowIdempotently,
+  debitOrderEscrowIdempotently,
+} from '../services/escrowService.js';
 import { runInTransaction } from '../utils/dbTransaction.js';
+import {
+  decrementProductStock,
+  resolveVariantSkuForEntry,
+  restoreProductStock,
+} from '../utils/stockHelper.js';
 
 const generateOrderNumber = () => {
   const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
@@ -254,27 +266,39 @@ export const confirmOrder = asyncHandler(async (req, res) => {
           throw err;
         }
 
-        // Atomic Stock Check & Decrement to prevent overselling under concurrency
-        const product = await Product.findOneAndUpdate(
-          { _id: productId, stock: { $gte: quantity } },
-          { $inc: { stock: -quantity } },
-          { returnDocument: 'after', ...sessionOpt }
-        ).populate('sellerId');
+        const initialMeta = await Product.findById(productId).select('title stock variants');
+        if (!initialMeta) {
+          const err = new Error('One or more products in your order could not be found');
+          err.statusCode = 404;
+          throw err;
+        }
+
+        const variantSku = resolveVariantSkuForEntry(initialMeta, entry);
+
+        // Atomic Stock Check & Decrement (master + matching variant) to prevent overselling under concurrency
+        const product = await decrementProductStock({
+          productId,
+          variantSku,
+          quantity,
+          session,
+        });
 
         if (!product) {
-          const existing = await Product.findById(productId).select('title stock');
+          const existing = await Product.findById(productId).select('title stock variants');
           if (!existing) {
             const err = new Error('One or more products in your order could not be found');
             err.statusCode = 404;
             throw err;
           }
-          const err = new Error(`Insufficient stock for "${existing.title}" (${existing.stock} available)`);
+          const matchedVar = variantSku ? existing.variants?.find((v) => v.sku === variantSku) : null;
+          const avail = matchedVar ? matchedVar.stock : existing.stock;
+          const err = new Error(`Insufficient stock for "${existing.title}" (${avail} available)`);
           err.statusCode = 400;
           throw err;
         }
 
         if (!session) {
-          decrementedStock.push({ productId: product._id, quantity });
+          decrementedStock.push({ productId: product._id, variantSku, quantity });
         }
 
         const seller = product.sellerId || {
@@ -304,6 +328,7 @@ export const confirmOrder = asyncHandler(async (req, res) => {
 
         const orderItemObj = {
           product: product._id,
+          variantSku: variantSku || '',
           title: product.title,
           price: itemPrice,
           quantity,
@@ -422,7 +447,7 @@ export const confirmOrder = asyncHandler(async (req, res) => {
   } catch (err) {
     // Compensating rollback for standalone MongoDB when transaction wasn't available
     for (const dec of decrementedStock) {
-      await Product.findByIdAndUpdate(dec.productId, { $inc: { stock: dec.quantity } }).catch(() => {});
+      await restoreProductStock(dec).catch(() => {});
     }
 
     // Handle concurrent duplicate-key race on Idempotency-Key
@@ -469,31 +494,75 @@ export const getOrderById = asyncHandler(async (req, res) => {
 // @desc    Cancel an order or sub-order
 // @route   POST /api/v1/orders/:id/cancel
 export const cancelOrder = asyncHandler(async (req, res) => {
-  const order = await Order.findById(req.params.id);
-  if (!order) return sendError(res, 404, 'Order not found');
+  const existing = await Order.findById(req.params.id);
+  if (!existing) return sendError(res, 404, 'Order not found');
 
-  if (order.user.toString() !== req.user._id.toString() && (req.user.role || '').toUpperCase() !== 'ADMIN') {
+  if (existing.user.toString() !== req.user._id.toString() && (req.user.role || '').toUpperCase() !== 'ADMIN') {
     return sendError(res, 403, 'Access denied: You do not have permission to cancel this order');
   }
 
-  if (order.orderStatus === 'Delivered' || order.orderStatus === 'Cancelled') {
-    return sendError(res, 400, `Cannot cancel an order that is already ${order.orderStatus}`);
+  if (existing.orderStatus === 'Delivered' || existing.orderStatus === 'Cancelled') {
+    return sendError(res, 400, `Cannot cancel an order that is already ${existing.orderStatus}`);
   }
 
-  // Restore inventory for cancelled items
-  for (const item of order.items) {
-    if (item.product && item.quantity > 0) {
-      await Product.findByIdAndUpdate(item.product, { $inc: { stock: item.quantity } });
-    }
+  const nextPaymentStatus = existing.paymentStatus === 'Paid' ? 'Refunded' : 'Failed';
+
+  let cancelledOrder;
+  try {
+    const txResult = await runInTransaction(async (session) => {
+      const sessionOpt = session ? { session } : {};
+
+      const updatedOrder = await Order.findOneAndUpdate(
+        {
+          _id: existing._id,
+          orderStatus: { $nin: ['Delivered', 'Cancelled'] },
+        },
+        {
+          $set: {
+            orderStatus: 'Cancelled',
+            paymentStatus: nextPaymentStatus,
+            'subOrders.$[].status': 'CANCELLED',
+          },
+          $push: {
+            trackingHistory: {
+              status: 'Cancelled',
+              location: 'System',
+              timestamp: new Date(),
+              note: 'Order cancelled and inventory/escrow reversed.',
+            },
+          },
+        },
+        { returnDocument: 'after', ...sessionOpt }
+      );
+
+      if (!updatedOrder) {
+        const err = new Error('Order cannot be cancelled or was already cancelled');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      for (const item of updatedOrder.items || []) {
+        await restoreProductStock({
+          productId: item.product,
+          variantSku: item.variantSku || null,
+          quantity: item.quantity,
+          session,
+        });
+      }
+
+      await debitOrderEscrowIdempotently(updatedOrder, session);
+      return updatedOrder;
+    });
+    cancelledOrder = txResult.result;
+  } catch (err) {
+    return sendError(res, err.statusCode || 500, err.message);
   }
 
-  order.orderStatus = 'Cancelled';
-  order.paymentStatus = order.paymentStatus === 'Paid' ? 'Refunded' : 'Cancelled';
-  order.subOrders.forEach((so) => {
-    so.status = 'CANCELLED';
-    so.escrowStatus = 'DEBITED_REFUND';
-  });
+  if (existing.paymentStatus === 'Paid' && existing.paymentMethod === 'Razorpay' && existing.razorpayPaymentId) {
+    await refundRazorpayPaymentService(existing.razorpayPaymentId, existing.grandTotal).catch((err) => {
+      console.error('Razorpay cancel refund error:', err.message);
+    });
+  }
 
-  await order.save();
-  return sendResponse(res, 200, 'Order cancelled and refund initiated', order);
+  return sendResponse(res, 200, 'Order cancelled and refund initiated', cancelledOrder);
 });
