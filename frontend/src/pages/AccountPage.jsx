@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   User,
   Package,
@@ -7,7 +7,6 @@ import {
   Heart,
   Clock,
   CheckCircle2,
-  Truck,
   Plus,
   Trash2,
   LogOut,
@@ -18,6 +17,7 @@ import toast from 'react-hot-toast';
 import { useAuthStore } from '../store/useAuthStore';
 import { useWishlistStore } from '../store/useWishlistStore';
 import ProductCard from '../components/ProductCard';
+import OrderStatusStepper from '../components/OrderStatusStepper';
 import apiClient from '../api/axios';
 import { useSeo } from '../hooks/useSeo';
 
@@ -247,11 +247,17 @@ export default function AccountPage() {
 
                       <div className="flex items-center gap-3">
                         <span className="text-xs font-bold px-2.5 py-0.5 rounded-md bg-[var(--color-bg-subtle)] border border-[var(--color-border)] text-[var(--color-primary)]">
-                          {ord.orderStatus || 'Processing'}
+                          {ord.orderStatus || 'Order Placed'}
                         </span>
                         <span className="text-sm font-bold text-[var(--color-text)]">
                           ₹{(ord.grandTotal || 0).toLocaleString('en-IN')}
                         </span>
+                        <Link
+                          to={`/orders/${ord.orderId || ord._id}`}
+                          className="btn-secondary btn-sm text-[11px]"
+                        >
+                          View Details & Invoice
+                        </Link>
                       </div>
                     </div>
 
@@ -275,26 +281,8 @@ export default function AccountPage() {
                       ))}
                     </div>
 
-                    {/* Delivery Stepper */}
-                    <div className="pt-2">
-                      <p className="text-xs font-bold text-[var(--color-text)] mb-3 flex items-center gap-1.5">
-                        <Truck className="w-4 h-4 text-[var(--color-primary)]" aria-hidden="true" />
-                        Shipment Progress
-                      </p>
-                      <div className="grid grid-cols-4 gap-2 text-center text-[10px]">
-                        {['Placed', 'Confirmed', 'Dispatched', 'Delivered'].map((step, sIdx) => {
-                          const isDone = sIdx <= (['Placed', 'Confirmed', 'Dispatched', 'Delivered'].indexOf(ord.orderStatus) !== -1 ? ['Placed', 'Confirmed', 'Dispatched', 'Delivered'].indexOf(ord.orderStatus) : 1);
-                          return (
-                            <div key={step} className="space-y-1">
-                              <div className={`h-1.5 rounded-sm ${isDone ? 'bg-[var(--color-primary)]' : 'bg-[var(--color-border)]'}`} />
-                              <span className={isDone ? 'font-bold text-[var(--color-primary)]' : 'text-[var(--color-text-subtle)]'}>
-                                {step}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    {/* Explicit Delivery Stepper */}
+                    <OrderStatusStepper status={ord.orderStatus} />
                   </div>
                 ))
               )}

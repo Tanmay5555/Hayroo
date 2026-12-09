@@ -5,6 +5,7 @@ import {
   confirmOrder,
   getUserOrders,
   getOrderById,
+  getOrderInvoice,
   cancelOrder,
 } from '../controllers/orderController.js';
 import { authenticate } from '../middleware/authMiddleware.js';
@@ -18,6 +19,7 @@ router.post('/create-payment-intent', createPaymentIntent);
 router.post('/confirm', confirmOrder);
 router.post('/', confirmOrder);
 router.get('/', getUserOrders);
+router.get('/:orderId/invoice', getOrderInvoice);
 router.get('/:orderId', getOrderById);
 router.post('/:id/cancel', cancelOrder);
 
