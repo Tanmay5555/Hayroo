@@ -51,6 +51,7 @@ const subOrderSchema = new mongoose.Schema({
     trackingNumber: { type: String, default: '' }, // AWB
     shippingLabelUrl: { type: String, default: '' },
     deliveryOtp: { type: String, default: '4912' },
+    assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     assignedAgentName: { type: String, default: 'Amit Kumar' },
     assignedAgentPhone: { type: String, default: '+919876543210' },
   },

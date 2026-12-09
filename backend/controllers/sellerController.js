@@ -295,6 +295,20 @@ export const generateShippingLabel = asyncHandler(async (req, res) => {
 
   const awb = `AWB-DEL-${Date.now().toString().slice(-8)}`;
   const existingOtp = subOrder.shipment?.deliveryOtp;
+  let assignedToId = subOrder.shipment?.assignedTo || null;
+  let assignedAgentName = subOrder.shipment?.assignedAgentName || 'Amit Kumar';
+  let assignedAgentPhone = subOrder.shipment?.assignedAgentPhone || '+919876543210';
+
+  if (!assignedToId) {
+    const partner = await User.findOne({ role: 'DELIVERY_PARTNER', isActive: { $ne: false } }).select(
+      '_id fullName phoneNumber'
+    );
+    if (partner) {
+      assignedToId = partner._id;
+      assignedAgentName = partner.fullName || assignedAgentName;
+      assignedAgentPhone = partner.phoneNumber || assignedAgentPhone;
+    }
+  }
 
   subOrder.status = 'READY_FOR_PICKUP';
   subOrder.shipment = {
@@ -302,8 +316,9 @@ export const generateShippingLabel = asyncHandler(async (req, res) => {
     trackingNumber: awb,
     shippingLabelUrl: `https://cdn.apexbazaar.com/labels/${awb}.pdf`,
     deliveryOtp: existingOtp || '4912',
-    assignedAgentName: 'Amit Kumar',
-    assignedAgentPhone: '+919876543210',
+    assignedTo: assignedToId,
+    assignedAgentName,
+    assignedAgentPhone,
   };
 
   await order.save();
