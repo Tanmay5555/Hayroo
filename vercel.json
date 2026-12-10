@@ -43,6 +43,10 @@
       "destination": "https://hayroo-d6uv.onrender.com/uploads/:path*"
     },
     {
+      "source": "/sitemap.xml",
+      "destination": "https://hayroo-d6uv.onrender.com/sitemap.xml"
+    },
+    {
       "source": "/((?!api/|uploads/).*)",
       "destination": "/index.html"
     }

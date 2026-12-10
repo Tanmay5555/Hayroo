@@ -2,9 +2,14 @@ User-agent: *
 Allow: /
 Disallow: /admin
 Disallow: /admin/
+Disallow: /seller
+Disallow: /seller/
+Disallow: /delivery
+Disallow: /delivery/
 Disallow: /checkout
 Disallow: /cart
 Disallow: /account
+Disallow: /orders/
 Disallow: /api/
 
 # Crawler Rate & Crawl Delays

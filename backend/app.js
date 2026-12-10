@@ -11,6 +11,7 @@ import fs from 'fs';
 import apiRoutes from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 import { verifyCsrfForCookieSessions } from './middleware/csrfMiddleware.js';
+import { getDynamicSitemapXml } from './controllers/seoController.js';
 import { setupSwagger } from './config/swagger.js';
 
 const app = express();
@@ -255,6 +256,7 @@ if (process.env.ENABLE_SWAGGER !== 'false') {
 
 // API v1 Routes
 app.use('/api/v1', apiRoutes);
+app.get('/sitemap.xml', getDynamicSitemapXml);
 
 // Health check endpoint
 app.get('/health', (req, res) => {

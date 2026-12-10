@@ -4,6 +4,7 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Mail, Phone, MapPin, Clock, Send, CheckCircle2, MessageSquare } from 'lucide-react';
 import toast from 'react-hot-toast';
+import apiClient from '../api/axios';
 import { useSeo } from '../hooks/useSeo';
 
 const contactSchema = z.object({
@@ -43,12 +44,19 @@ export default function ContactPage() {
   });
 
   const onSubmit = async (data) => {
-    // Simulate API submission
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    setSubmittedData({ ...data, ticketId: Date.now().toString().slice(-6) });
-    setIsSubmitted(true);
-    toast.success('Your message has been sent to Hayroo Customer Support!');
-    reset();
+    try {
+      const res = await apiClient.post('/support/tickets', data, { silentError: true });
+      const ticket = res.data?.data || {};
+      setSubmittedData({
+        ...data,
+        ticketId: ticket.ticketId || `SUP-${Date.now().toString().slice(-6)}`,
+      });
+      setIsSubmitted(true);
+      toast.success('Your support ticket has been created!');
+      reset();
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Unable to submit support ticket right now.');
+    }
   };
 
   return (
@@ -157,7 +165,7 @@ export default function ContactPage() {
                 <span>Message Received Successfully</span>
               </div>
               <p className="text-[var(--color-text-muted)] leading-relaxed">
-                Thank you, <strong className="text-[var(--color-text)]">{submittedData.fullName}</strong>. A support ticket has been opened under reference ID <strong className="font-mono text-[var(--color-text)]">#TKT-{submittedData.ticketId}</strong>. We have dispatched a confirmation email to <strong className="text-[var(--color-text)]">{submittedData.email}</strong>.
+                Thank you, <strong className="text-[var(--color-text)]">{submittedData.fullName}</strong>. A support ticket has been opened under reference ID <strong className="font-mono text-[var(--color-text)]">#{submittedData.ticketId}</strong>. Confirmation has been logged for <strong className="text-[var(--color-text)]">{submittedData.email}</strong>.
               </p>
               <button
                 type="button"
@@ -173,8 +181,9 @@ export default function ContactPage() {
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="form-group sm:col-span-1">
-                <label className="form-label form-label-required text-xs">Your Full Name</label>
+                <label htmlFor="contact-fullName" className="form-label form-label-required text-xs">Your Full Name</label>
                 <input
+                  id="contact-fullName"
                   type="text"
                   placeholder="e.g. Ananya Patel"
                   {...register('fullName')}
@@ -185,8 +194,9 @@ export default function ContactPage() {
               </div>
 
               <div className="form-group sm:col-span-1">
-                <label className="form-label form-label-required text-xs">Email Address</label>
+                <label htmlFor="contact-email" className="form-label form-label-required text-xs">Email Address</label>
                 <input
+                  id="contact-email"
                   type="email"
                   placeholder="name@domain.com"
                   {...register('email')}
@@ -199,8 +209,9 @@ export default function ContactPage() {
 
             <div className="grid sm:grid-cols-2 gap-4">
               <div className="form-group sm:col-span-1">
-                <label className="form-label text-xs">Contact Phone (Optional)</label>
+                <label htmlFor="contact-phone" className="form-label text-xs">Contact Phone (Optional)</label>
                 <input
+                  id="contact-phone"
                   type="tel"
                   placeholder="10-digit mobile number"
                   {...register('phone')}
@@ -209,10 +220,11 @@ export default function ContactPage() {
               </div>
 
               <div className="form-group sm:col-span-1">
-                <label className="form-label text-xs">Order ID (If applicable)</label>
+                <label htmlFor="contact-orderNumber" className="form-label text-xs">Order ID (If applicable)</label>
                 <input
+                  id="contact-orderNumber"
                   type="text"
-                  placeholder="e.g. ORD-12345"
+                  placeholder="e.g. APX-20261209-1A2B"
                   {...register('orderNumber')}
                   className="form-input text-xs"
                 />
@@ -220,8 +232,9 @@ export default function ContactPage() {
             </div>
 
             <div className="form-group">
-              <label className="form-label form-label-required text-xs">Inquiry Topic</label>
+              <label htmlFor="contact-subject" className="form-label form-label-required text-xs">Inquiry Topic</label>
               <select
+                id="contact-subject"
                 {...register('subject')}
                 className="form-select text-xs"
               >
@@ -236,8 +249,9 @@ export default function ContactPage() {
             </div>
 
             <div className="form-group">
-              <label className="form-label form-label-required text-xs">Your Message Details</label>
+              <label htmlFor="contact-message" className="form-label form-label-required text-xs">Your Message Details</label>
               <textarea
+                id="contact-message"
                 rows={5}
                 placeholder="Please describe your question or issue in detail so we can provide a specific resolution..."
                 {...register('message')}
