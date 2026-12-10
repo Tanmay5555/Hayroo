@@ -29,6 +29,14 @@ export default function CookieBanner() {
     } catch {
       setConsentState('pending');
     }
+
+    const handleOpenPreferences = () => {
+      setConsentState('pending');
+    };
+    window.addEventListener('open_cookie_preferences', handleOpenPreferences);
+    return () => {
+      window.removeEventListener('open_cookie_preferences', handleOpenPreferences);
+    };
   }, []);
 
   const handleAccept = () => {

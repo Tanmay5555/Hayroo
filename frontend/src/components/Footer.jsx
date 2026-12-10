@@ -197,12 +197,28 @@ export default function Footer() {
           </address>
 
           <div className="mt-5 pt-3 border-t border-[var(--color-border)] flex flex-wrap gap-x-4 gap-y-1.5 text-[11px]">
+            <Link to="/about" className="text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors">
+              About Us
+            </Link>
             <Link to="/privacy" className="text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors">
               Privacy Policy
             </Link>
             <Link to="/terms" className="text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors">
               Terms of Service
             </Link>
+            <Link to="/refund-policy" className="text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors">
+              Refund Policy
+            </Link>
+            <Link to="/shipping-policy" className="text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors">
+              Shipping Policy
+            </Link>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new Event('open_cookie_preferences'))}
+              className="text-[var(--color-text-subtle)] hover:text-[var(--color-text)] transition-colors underline text-left"
+            >
+              Cookie Preferences
+            </button>
           </div>
         </div>
       </div>
