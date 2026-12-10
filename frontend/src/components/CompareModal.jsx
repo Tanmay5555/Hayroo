@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Scale, ShoppingBag, Check, Minus } from 'lucide-react';
 import { useCompareStore } from '../store/useCompareStore';
 import { useCartStore } from '../store/useCartStore';
@@ -6,6 +6,15 @@ import { useCartStore } from '../store/useCartStore';
 export default function CompareModal() {
   const { compareItems, isCompareModalOpen, setCompareModalOpen, removeCompare } = useCompareStore();
   const { addToCart } = useCartStore();
+
+  useEffect(() => {
+    if (!isCompareModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setCompareModalOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isCompareModalOpen, setCompareModalOpen]);
 
   if (!isCompareModalOpen || compareItems.length === 0) return null;
 

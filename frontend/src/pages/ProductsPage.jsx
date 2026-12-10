@@ -31,18 +31,7 @@ const DEFAULT_CATEGORIES = [
   'Sports & Fitness',
 ];
 
-const BRANDS = [
-  'All',
-  'Apple',
-  'Samsung',
-  'Sony',
-  'Dell',
-  'Bose',
-  'Logitech',
-  'Anker',
-  'ASUS',
-  'Google',
-];
+const DEFAULT_BRANDS = ['All'];
 
 export default function ProductsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -55,6 +44,7 @@ export default function ProductsPage() {
   const [selectedCategory, setSelectedCategory] = useState(initialCategory);
   const [selectedBrand, setSelectedBrand] = useState('All');
   const [searchQuery, setSearchQuery] = useState(initialSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
   const [maxPrice, setMaxPrice] = useState(300000);
   const [onlyInStock, setOnlyInStock] = useState(false);
   const [sortOption, setSortOption] = useState(initialSort);
@@ -67,26 +57,52 @@ export default function ProductsPage() {
   });
 
   const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
+  const [brands, setBrands] = useState(DEFAULT_BRANDS);
   const [products, setProducts] = useState([]);
   const [pagination, setPagination] = useState({ page: 1, pages: 1, total: 0 });
   const [isLoading, setIsLoading] = useState(true);
   const [quickViewProd, setQuickViewProd] = useState(null);
   const [isMobileFilterOpen, setIsMobileFilterOpen] = useState(false);
 
-  // Fetch real categories from backend with fallback
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    if (!isMobileFilterOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setIsMobileFilterOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isMobileFilterOpen]);
+
+  // Fetch real categories and active brands dynamically from backend
   useEffect(() => {
     let isMounted = true;
-    apiClient.get('/categories')
-      .then((res) => {
-        if (!isMounted) return;
-        const fetched = res.data?.data || [];
-        if (fetched.length > 0) {
-          const names = ['All', ...fetched.map((c) => c.name)];
-          setCategories(names);
-        }
-      })
-      .catch(() => {});
-    return () => { isMounted = false; };
+    Promise.all([
+      apiClient.get('/categories').catch(() => null),
+      apiClient.get('/products?limit=100').catch(() => null),
+    ]).then(([catRes, prodRes]) => {
+      if (!isMounted) return;
+      const fetchedCats = catRes?.data?.data || [];
+      if (fetchedCats.length > 0) {
+        setCategories(['All', ...fetchedCats.map((c) => c.name)]);
+      }
+      const catalogItems = prodRes?.data?.data || [];
+      if (catalogItems.length > 0) {
+        const dynamicBrands = Array.from(
+          new Set(catalogItems.map((p) => String(p.brand || '').trim()).filter(Boolean))
+        ).sort((a, b) => a.localeCompare(b));
+        setBrands(['All', ...dynamicBrands]);
+      }
+    });
+    return () => {
+      isMounted = false;
+    };
   }, []);
 
   // Sync state when URL params change (e.g. from navbar navigation)
@@ -96,7 +112,10 @@ export default function ProductsPage() {
     const sort = searchParams.get('sort');
 
     if (cat) setSelectedCategory(cat);
-    if (search !== null) setSearchQuery(search);
+    if (search !== null) {
+      setSearchQuery(search);
+      setDebouncedSearch(search);
+    }
     if (sort) setSortOption(sort);
   }, [searchParams]);
 
@@ -109,7 +128,7 @@ export default function ProductsPage() {
       params.append('limit', 12);
       if (selectedCategory && selectedCategory !== 'All') params.append('category', selectedCategory);
       if (selectedBrand && selectedBrand !== 'All') params.append('brand', selectedBrand);
-      if (searchQuery.trim()) params.append('search', searchQuery.trim());
+      if (debouncedSearch.trim()) params.append('search', debouncedSearch.trim());
       if (maxPrice < 300000) params.append('maxPrice', maxPrice);
       if (onlyInStock) params.append('inStock', 'true');
       if (sortOption) params.append('sort', sortOption);
@@ -122,7 +141,7 @@ export default function ProductsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [selectedCategory, selectedBrand, searchQuery, maxPrice, onlyInStock, sortOption]);
+  }, [selectedCategory, selectedBrand, debouncedSearch, maxPrice, onlyInStock, sortOption]);
 
   useEffect(() => {
     fetchProducts(1);
@@ -377,12 +396,12 @@ export default function ProductsPage() {
               Brands
             </h3>
             <div className="grid grid-cols-2 gap-1.5">
-              {BRANDS.map((brand) => (
+              {brands.map((brand) => (
                 <button
                   key={brand}
                   type="button"
                   onClick={() => setSelectedBrand(brand)}
-                  className={`text-left px-2 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                  className={`text-left px-2 py-1.5 rounded-md text-xs font-medium truncate transition-colors ${
                     selectedBrand === brand
                       ? 'bg-[var(--color-bg-subtle)] text-[var(--color-primary)] border border-[var(--color-primary)] font-bold'
                       : 'text-[var(--color-text-muted)] hover:bg-[var(--color-bg-subtle)] hover:text-[var(--color-text)]'
@@ -397,22 +416,25 @@ export default function ProductsPage() {
           {/* Price Range Slider */}
           <div className="space-y-2 pt-4 border-t border-[var(--color-border)]">
             <div className="flex justify-between items-center text-xs">
-              <span className="font-bold text-[var(--color-text)] uppercase tracking-wider">Max Price</span>
+              <label htmlFor="desktop-max-price" className="font-bold text-[var(--color-text)] uppercase tracking-wider">
+                Max Price
+              </label>
               <span className="font-bold text-[var(--color-primary)]">
                 ₹{maxPrice.toLocaleString('en-IN')}
               </span>
             </div>
             <input
+              id="desktop-max-price"
               type="range"
-              min="1000"
+              min="0"
               max="300000"
-              step="5000"
+              step="500"
               value={maxPrice}
               onChange={(e) => setMaxPrice(Number(e.target.value))}
               className="w-full accent-[var(--color-primary)] cursor-pointer"
             />
             <div className="flex justify-between text-[10px] text-[var(--color-text-subtle)]">
-              <span>₹1,000</span>
+              <span>₹0</span>
               <span>₹3,00,000</span>
             </div>
           </div>
@@ -479,12 +501,12 @@ export default function ProductsPage() {
               <div>
                 <h3 className="text-xs font-bold text-[var(--color-text)] uppercase mb-2">Brand</h3>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {BRANDS.map((brand) => (
+                  {brands.map((brand) => (
                     <button
                       key={brand}
                       type="button"
                       onClick={() => setSelectedBrand(brand)}
-                      className={`px-3 py-2 rounded-md text-xs font-medium text-left ${
+                      className={`px-3 py-2 rounded-md text-xs font-medium truncate text-left ${
                         selectedBrand === brand
                           ? 'bg-[var(--color-primary)] text-[var(--color-primary-text)] font-semibold'
                           : 'bg-[var(--color-bg-subtle)] text-[var(--color-text)]'
@@ -499,14 +521,17 @@ export default function ProductsPage() {
               {/* Price */}
               <div>
                 <div className="flex justify-between items-center text-xs mb-2">
-                  <span className="font-bold text-[var(--color-text)] uppercase">Max Price</span>
+                  <label htmlFor="mobile-max-price" className="font-bold text-[var(--color-text)] uppercase">
+                    Max Price
+                  </label>
                   <span className="font-bold text-[var(--color-primary)]">₹{maxPrice.toLocaleString('en-IN')}</span>
                 </div>
                 <input
+                  id="mobile-max-price"
                   type="range"
-                  min="1000"
+                  min="0"
                   max="300000"
-                  step="5000"
+                  step="500"
                   value={maxPrice}
                   onChange={(e) => setMaxPrice(Number(e.target.value))}
                   className="w-full accent-[var(--color-primary)]"
