@@ -14,6 +14,8 @@ import couponRoutes from './couponRoutes.js';
 import adminRoutes from './adminRoutes.js';
 import chatRoutes from './chatRoutes.js';
 import serviceabilityRoutes from './serviceabilityRoutes.js';
+import supportRoutes from './supportRoutes.js';
+import newsletterRoutes from './newsletterRoutes.js';
 import { searchProducts, autocomplete } from '../controllers/productController.js';
 import { getSiteTheme } from '../controllers/themeController.js';
 import { upload } from '../middleware/uploadMiddleware.js';
@@ -37,6 +39,8 @@ router.use('/coupons', couponRoutes);
 router.use('/admin', adminRoutes);
 router.use('/chat', chatRoutes);
 router.use('/serviceability', serviceabilityRoutes);
+router.use('/support', supportRoutes);
+router.use('/newsletter', newsletterRoutes);
 
 // Public site theme configuration endpoint
 router.get('/theme', getSiteTheme);

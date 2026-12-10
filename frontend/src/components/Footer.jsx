@@ -10,18 +10,33 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import apiClient from '../api/axios';
 
 export default function Footer() {
   const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [isSubscribing, setIsSubscribing] = useState(false);
 
-  const handleSubscribe = (e) => {
+  const handleSubscribe = async (e) => {
     e.preventDefault();
-    if (!newsletterEmail.trim() || !newsletterEmail.includes('@')) {
+    const cleaned = newsletterEmail.trim();
+    if (!cleaned || !cleaned.includes('@')) {
       toast.error('Please enter a valid email address.');
       return;
     }
-    toast.success('Subscribed to Hayroo catalog updates.');
-    setNewsletterEmail('');
+    setIsSubscribing(true);
+    try {
+      const res = await apiClient.post(
+        '/newsletter/subscribe',
+        { email: cleaned, source: 'footer' },
+        { silentError: true }
+      );
+      toast.success(res.data?.message || 'Subscribed to Hayroo catalog updates.');
+      setNewsletterEmail('');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Unable to subscribe right now.');
+    } finally {
+      setIsSubscribing(false);
+    }
   };
 
   return (
@@ -63,9 +78,10 @@ export default function Footer() {
               </div>
               <button
                 type="submit"
+                disabled={isSubscribing}
                 className="btn-primary btn-sm shrink-0"
               >
-                Subscribe <Send className="w-3 h-3" aria-hidden="true" />
+                {isSubscribing ? 'Saving...' : 'Subscribe'} <Send className="w-3 h-3" aria-hidden="true" />
               </button>
             </form>
           </div>
