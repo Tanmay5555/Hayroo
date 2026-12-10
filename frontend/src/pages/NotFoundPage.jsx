@@ -10,6 +10,7 @@ export default function NotFoundPage() {
     title: 'Page Not Found',
     description: 'The requested page or product link could not be found on Hayroo.',
     canonicalPath: '/404',
+    noindex: true,
   });
 
   return (

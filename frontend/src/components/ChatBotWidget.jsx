@@ -9,7 +9,7 @@ import {
   Headphones,
 } from 'lucide-react';
 import { useChatStore } from '../store/useChatStore';
-import { useCartStore } from '../store/useCartStore';
+import { handleImageError, FALLBACK_PRODUCT_IMAGE } from '../utils/imageFallback';
 
 const QUICK_CHIPS = [
   'Track my order',
@@ -22,7 +22,6 @@ const QUICK_CHIPS = [
 export default function ChatBotWidget() {
   const navigate = useNavigate();
   const { isOpen, setIsOpen, messages, isTyping, unreadCount, sendMessage, clearChat } = useChatStore();
-  const { addToCart } = useCartStore();
 
   const [input, setInput] = useState('');
   const messagesEndRef = useRef(null);
@@ -110,30 +109,36 @@ export default function ChatBotWidget() {
                 >
                   <p className="whitespace-pre-wrap">{msg.text}</p>
 
-                  {msg.product && (
-                    <div className="mt-2.5 p-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded flex items-center gap-2">
-                      <img
-                        src={msg.product.imageLight || '/favicon.svg'}
-                        alt=""
-                        className="w-9 h-9 object-contain rounded bg-[var(--color-card)] p-0.5 shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium text-xs text-[var(--color-text)] truncate">{msg.product.title}</p>
-                        <p className="text-[11px] font-semibold tabular-nums text-[var(--color-primary)]">
-                          ₹{msg.product.price?.toLocaleString('en-IN')}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          addToCart(msg.product);
-                          navigate(`/product/${msg.product.slug || msg.product._id}`);
-                        }}
-                        className="p-1.5 rounded bg-[var(--color-primary)] text-[var(--color-primary-text)] hover:bg-[var(--color-primary-hover)] shrink-0"
-                        title="View product"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </button>
+                  {Array.isArray(msg.products) && msg.products.length > 0 && (
+                    <div className="mt-2.5 space-y-2">
+                      {msg.products.slice(0, 3).map((prod) => (
+                        <div
+                          key={prod._id || prod.slug || prod.title}
+                          className="p-2 bg-[var(--color-bg)] border border-[var(--color-border)] rounded flex items-center gap-2"
+                        >
+                          <img
+                            src={prod.imageLight || prod.images?.[0] || FALLBACK_PRODUCT_IMAGE}
+                            alt={prod.title || 'Recommended product'}
+                            onError={handleImageError}
+                            className="w-9 h-9 object-contain rounded bg-[var(--color-card)] p-0.5 shrink-0"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <p className="font-medium text-xs text-[var(--color-text)] truncate">{prod.title}</p>
+                            <p className="text-[11px] font-semibold tabular-nums text-[var(--color-primary)]">
+                              ₹{Number(prod.price || 0).toLocaleString('en-IN')}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/product/${prod.slug || prod._id}`)}
+                            className="p-1.5 rounded bg-[var(--color-primary)] text-[var(--color-primary-text)] hover:bg-[var(--color-primary-hover)] shrink-0"
+                            title={`View ${prod.title}`}
+                            aria-label={`View ${prod.title}`}
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
                   )}
                 </div>
