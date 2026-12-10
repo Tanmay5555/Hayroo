@@ -36,8 +36,11 @@ const DeliveryPage = lazy(() => import('./pages/DeliveryPage'));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const FaqPage = lazy(() => import('./pages/FaqPage'));
 const ContactPage = lazy(() => import('./pages/ContactPage'));
+const AboutPage = lazy(() => import('./pages/AboutPage'));
 const PrivacyPolicyPage = lazy(() => import('./pages/PrivacyPolicyPage'));
 const TermsPage = lazy(() => import('./pages/TermsPage'));
+const RefundPolicyPage = lazy(() => import('./pages/RefundPolicyPage'));
+const ShippingPolicyPage = lazy(() => import('./pages/ShippingPolicyPage'));
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
 
 // Zustand Stores
@@ -160,9 +163,12 @@ export default function App() {
               <Route path="/delivery" element={<DeliveryPage />} />
               <Route path="/admin" element={<AdminPage />} />
               <Route path="/faq" element={<FaqPage />} />
+              <Route path="/about" element={<AboutPage />} />
               <Route path="/contact" element={<ContactPage />} />
               <Route path="/privacy" element={<PrivacyPolicyPage />} />
               <Route path="/terms" element={<TermsPage />} />
+              <Route path="/refund-policy" element={<RefundPolicyPage />} />
+              <Route path="/shipping-policy" element={<ShippingPolicyPage />} />
               <Route path="/404" element={<NotFoundPage />} />
               <Route path="*" element={<Navigate to="/404" replace />} />
             </Routes>
