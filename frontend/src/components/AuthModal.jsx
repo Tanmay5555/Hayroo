@@ -39,6 +39,15 @@ export default function AuthModal() {
     }
   }, [authModalTab, isAuthModalOpen]);
 
+  React.useEffect(() => {
+    if (!isAuthModalOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setAuthModal(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isAuthModalOpen, setAuthModal]);
+
   const [phoneInput, setPhoneInput] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [otpCode, setOtpCode] = useState('');

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { X, Trash2, ShoppingBag, ArrowRight, Tag, ShieldCheck, Check, AlertCircle } from 'lucide-react';
 import { resolveCartItemStock, useCartStore } from '../store/useCartStore';
@@ -6,6 +6,7 @@ import ConfirmationModal from './ConfirmationModal';
 import toast from 'react-hot-toast';
 import { trackRemoveFromCart } from '../utils/analytics';
 import { FREE_SHIPPING_THRESHOLD } from '../config/commerceConstants';
+import { handleImageError, FALLBACK_PRODUCT_IMAGE } from '../utils/imageFallback';
 
 export default function CartDrawer() {
   const navigate = useNavigate();
@@ -31,6 +32,15 @@ export default function CartDrawer() {
   // Confirmation Modal States
   const [itemToRemove, setItemToRemove] = useState(null);
   const [isClearCartOpen, setIsClearCartOpen] = useState(false);
+
+  useEffect(() => {
+    if (!isCartDrawerOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setCartDrawerOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isCartDrawerOpen, setCartDrawerOpen]);
 
   if (!isCartDrawerOpen) return null;
 
@@ -179,8 +189,9 @@ export default function CartDrawer() {
                 return (
                   <div key={`${itemId}-${displayColor || ''}-${displaySize || ''}`} className="pt-3.5 first:pt-0 flex gap-3.5 items-start">
                     <img
-                      src={product.imageLight || '/favicon.svg'}
+                      src={product.imageLight || FALLBACK_PRODUCT_IMAGE}
                       alt={product.title || 'Cart product image'}
+                      onError={handleImageError}
                       className="w-16 h-16 object-contain rounded-md bg-[var(--color-bg-subtle)] p-1.5 shrink-0 border border-[var(--color-border)]"
                     />
 

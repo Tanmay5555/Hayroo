@@ -29,6 +29,7 @@ import apiClient from '../api/axios';
 import { useSeo } from '../hooks/useSeo';
 import { generateProductSchema } from '../utils/schemaGenerator';
 import { FREE_SHIPPING_THRESHOLD } from '../config/commerceConstants';
+import { handleImageError } from '../utils/imageFallback';
 import PincodeChecker from '../components/PincodeChecker';
 import { trackViewItem, trackAddToCart } from '../utils/analytics';
 
@@ -90,7 +91,7 @@ export default function ProductDetailPage() {
         if (!isMounted) return;
 
         setProduct(prod);
-        setSelectedImage(prod.imageLight);
+        setSelectedImage(prod.imageLight || prod.images?.[0] || '');
         trackViewItem(prod);
 
         // Pre-select first variant if present
@@ -262,7 +263,12 @@ export default function ProductDetailPage() {
                   }`}
                   aria-label={`View thumbnail ${i + 1}`}
                 >
-                  <img src={img} alt="" className="w-full h-full object-contain" />
+                  <img
+                    src={img}
+                    alt={`${product.title} view ${i + 1}`}
+                    onError={handleImageError}
+                    className="w-full h-full object-contain"
+                  />
                 </button>
               ))}
             </div>
@@ -380,6 +386,20 @@ export default function ProductDetailPage() {
           <p className="text-xs sm:text-sm text-[var(--color-text-muted)] leading-relaxed">
             {product.description}
           </p>
+
+          {/* Key Highlights */}
+          {Array.isArray(product.highlights) && product.highlights.length > 0 && (
+            <div className="space-y-1.5 pt-1">
+              <h2 className="text-xs font-bold text-[var(--color-text)] uppercase tracking-wider">
+                Key Highlights
+              </h2>
+              <ul className="list-disc pl-5 space-y-1 text-xs text-[var(--color-text-muted)]">
+                {product.highlights.map((hl, idx) => (
+                  <li key={idx}>{hl}</li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {/* Variant Selector: Color */}
           {Array.isArray(product.colors) && product.colors.length > 0 && (
@@ -514,6 +534,37 @@ export default function ProductDetailPage() {
           <PincodeChecker />
         </div>
       </div>
+
+      {/* Technical Specifications Section */}
+      {((Array.isArray(product.specifications) && product.specifications.length > 0) ||
+        (product.dynamicAttributes && Object.keys(product.dynamicAttributes).length > 0)) && (
+        <section aria-labelledby="specs-heading" className="pt-8 border-t border-[var(--color-border)] space-y-4">
+          <h2 id="specs-heading" className="text-xl font-bold font-heading text-[var(--color-text)]">
+            Technical Specifications
+          </h2>
+          <div className="card overflow-hidden divide-y divide-[var(--color-border)]">
+            {(product.specifications || []).map((spec, idx) => (
+              <div
+                key={`spec-${idx}`}
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2 px-4 py-2.5 text-xs"
+              >
+                <span className="font-semibold text-[var(--color-text-muted)]">{spec.name}</span>
+                <span className="sm:col-span-2 text-[var(--color-text)]">{spec.value}</span>
+              </div>
+            ))}
+            {product.dynamicAttributes &&
+              Object.entries(product.dynamicAttributes).map(([attrKey, attrVal]) => (
+                <div
+                  key={`dyn-${attrKey}`}
+                  className="grid grid-cols-1 sm:grid-cols-3 gap-2 px-4 py-2.5 text-xs"
+                >
+                  <span className="font-semibold text-[var(--color-text-muted)]">{attrKey}</span>
+                  <span className="sm:col-span-2 text-[var(--color-text)]">{String(attrVal)}</span>
+                </div>
+              ))}
+          </div>
+        </section>
+      )}
 
       {/* Verified Reviews Section */}
       <section aria-labelledby="reviews-heading" className="pt-8 border-t border-[var(--color-border)] space-y-8">

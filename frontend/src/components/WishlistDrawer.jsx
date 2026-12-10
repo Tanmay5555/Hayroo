@@ -1,12 +1,22 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { X, Heart, Trash2, ShoppingBag } from 'lucide-react';
 import { useWishlistStore } from '../store/useWishlistStore';
 import { useCartStore } from '../store/useCartStore';
+import { handleImageError, FALLBACK_PRODUCT_IMAGE } from '../utils/imageFallback';
 import toast from 'react-hot-toast';
 
 export default function WishlistDrawer() {
   const { wishlistItems, isWishlistDrawerOpen, setWishlistDrawerOpen, toggleWishlist } = useWishlistStore();
   const { addToCart } = useCartStore();
+
+  useEffect(() => {
+    if (!isWishlistDrawerOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setWishlistDrawerOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [isWishlistDrawerOpen, setWishlistDrawerOpen]);
 
   if (!isWishlistDrawerOpen) return null;
 
@@ -20,6 +30,7 @@ export default function WishlistDrawer() {
 
       <div
         role="dialog"
+        aria-modal="true"
         aria-label="Saved Wishlist"
         className="relative w-full max-w-md bg-[var(--color-card)] border-l border-[var(--color-border)] text-[var(--color-text)] flex flex-col h-full shadow-2xl z-10 animate-in slide-in-from-right duration-200"
       >
@@ -71,8 +82,9 @@ export default function WishlistDrawer() {
                 >
                   <div className="w-16 h-16 rounded-md bg-[var(--color-bg-subtle)] p-2 flex items-center justify-center shrink-0">
                     <img
-                      src={product.imageLight || product.images?.[0]}
+                      src={product.imageLight || product.images?.[0] || FALLBACK_PRODUCT_IMAGE}
                       alt={product.title}
+                      onError={handleImageError}
                       className="max-h-full max-w-full object-contain"
                       loading="lazy"
                     />
