@@ -68,19 +68,33 @@ export function useSeo({
   ogType = 'website',
   image = DEFAULT_IMAGE,
   jsonLd,
+  noindex = false,
 }) {
   useEffect(() => {
     if (typeof document === 'undefined') return;
 
-    // Document Title
-    const formattedTitle = title ? `${title} | Hayroo` : 'Hayroo | Quality Essentials for Every Age';
+    const cleanTitle = String(title || '').trim();
+    const formattedTitle = !cleanTitle
+      ? 'Hayroo | Quality Essentials for Every Age'
+      : cleanTitle.includes('|') || /\bhayroo\b/i.test(cleanTitle)
+      ? cleanTitle
+      : `${cleanTitle} | Hayroo`;
     document.title = formattedTitle;
 
     // Canonical URL
-    const resolvedCanonical = canonicalPath 
+    const resolvedCanonical = canonicalPath
       ? (canonicalPath.startsWith('http') ? canonicalPath : `${SITE_URL}${canonicalPath}`)
       : window.location.href.split('?')[0];
     setCanonicalTag(resolvedCanonical);
+
+    // Robots directive (explicit noindex for 404/internal routes)
+    setMetaTag(
+      'name',
+      'robots',
+      noindex
+        ? 'noindex, nofollow'
+        : 'index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1'
+    );
 
     // Meta Description
     setMetaTag('name', 'description', description);
@@ -92,7 +106,7 @@ export function useSeo({
     setMetaTag('property', 'og:type', ogType);
     setMetaTag('property', 'og:image', image);
     setMetaTag('property', 'og:site_name', 'Hayroo');
-    setMetaTag('property', 'og:locale', 'en_US');
+    setMetaTag('property', 'og:locale', 'en_IN');
 
     // Twitter Card
     setMetaTag('name', 'twitter:card', 'summary_large_image');
@@ -108,7 +122,7 @@ export function useSeo({
       const script = document.getElementById('seo-json-ld');
       if (script) script.remove();
     };
-  }, [title, description, canonicalPath, ogType, image, jsonLd]);
+  }, [title, description, canonicalPath, ogType, image, jsonLd, noindex]);
 }
 
 export default useSeo;

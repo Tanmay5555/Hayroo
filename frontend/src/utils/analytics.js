@@ -9,9 +9,12 @@
  * - Meta Pixel: [META_PIXEL_ID: XXXXXXXXXXXXXXX]
  */
 
-const GA4_ID = import.meta.env.VITE_GA4_MEASUREMENT_ID || 'G-XXXXXXXXXX'; // [GA4_MEASUREMENT_ID: G-XXXXXXXXXX]
-const META_PIXEL_ID = import.meta.env.VITE_META_PIXEL_ID || 'XXXXXXXXXXXXXXX'; // [META_PIXEL_ID: XXXXXXXXXXXXXXX]
+const GA4_ID = (import.meta.env.VITE_GA4_MEASUREMENT_ID || '').trim();
+const META_PIXEL_ID = (import.meta.env.VITE_META_PIXEL_ID || '').trim();
 const CONSENT_STORAGE_KEY = 'hayroo_cookie_consent';
+
+const isConfiguredAnalyticsId = (val, placeholderPrefix) =>
+  Boolean(val) && !val.includes('XXXX') && (!placeholderPrefix || val.startsWith(placeholderPrefix));
 
 /**
  * Check if the user has provided explicit cookie consent.
@@ -37,8 +40,8 @@ export function initAnalyticsIfConsented() {
     return;
   }
 
-  // Initialize GA4 if not already loaded and if configured
-  if (GA4_ID && GA4_ID !== 'G-XXXXXXXXXX' && !window.gtag) {
+  // Initialize GA4 if not already loaded and if configured with a real Measurement ID
+  if (isConfiguredAnalyticsId(GA4_ID, 'G-') && !window.gtag) {
     const script = document.createElement('script');
     script.async = true;
     script.src = `https://www.googletagmanager.com/gtag/js?id=${GA4_ID}`;
@@ -57,8 +60,8 @@ export function initAnalyticsIfConsented() {
     console.info(`[Analytics] Google Analytics 4 initialized (${GA4_ID})`);
   }
 
-  // Initialize Meta Pixel if not already loaded and if configured
-  if (META_PIXEL_ID && META_PIXEL_ID !== 'XXXXXXXXXXXXXXX' && !window.fbq) {
+  // Initialize Meta Pixel if not already loaded and if configured with a real Pixel ID
+  if (isConfiguredAnalyticsId(META_PIXEL_ID) && !window.fbq) {
     !(function (f, b, e, v, n, t, s) {
       if (f.fbq) return;
       n = f.fbq = function () {
@@ -104,33 +107,48 @@ function sendEvent(eventName, eventParams = {}) {
 
   // Meta Pixel Ecommerce Events Mapping
   if (typeof window !== 'undefined' && typeof window.fbq === 'function') {
+    const items = Array.isArray(eventParams.items) ? eventParams.items : [];
+    const firstItem = items[0] || {};
+    const contentIds = items.map((i) => i.item_id).filter(Boolean);
+    const contents = items.map((i) => ({
+      id: i.item_id,
+      quantity: i.quantity || 1,
+      item_price: i.price || 0,
+    }));
+
     if (eventName === 'page_view') {
       window.fbq('track', 'PageView');
     } else if (eventName === 'view_item') {
       window.fbq('track', 'ViewContent', {
-        content_name: eventParams.item_name,
-        content_ids: [eventParams.item_id],
+        content_name: firstItem.item_name || eventParams.item_name,
+        content_ids: contentIds.length ? contentIds : [eventParams.item_id].filter(Boolean),
+        contents,
         content_type: 'product',
-        value: eventParams.value,
+        value: Number(eventParams.value || 0),
         currency: eventParams.currency || 'INR',
       });
     } else if (eventName === 'add_to_cart') {
       window.fbq('track', 'AddToCart', {
-        content_name: eventParams.item_name,
-        content_ids: [eventParams.item_id],
+        content_name: firstItem.item_name || eventParams.item_name,
+        content_ids: contentIds.length ? contentIds : [eventParams.item_id].filter(Boolean),
+        contents,
         content_type: 'product',
-        value: eventParams.value,
+        value: Number(eventParams.value || 0),
         currency: eventParams.currency || 'INR',
       });
     } else if (eventName === 'begin_checkout') {
       window.fbq('track', 'InitiateCheckout', {
-        value: eventParams.value,
+        content_ids: contentIds,
+        contents,
+        value: Number(eventParams.value || 0),
         currency: eventParams.currency || 'INR',
-        num_items: eventParams.items?.length || 1,
+        num_items: items.reduce((sum, i) => sum + (i.quantity || 1), 0) || 1,
       });
     } else if (eventName === 'purchase') {
       window.fbq('track', 'Purchase', {
-        value: eventParams.value,
+        content_ids: contentIds,
+        contents,
+        value: Number(eventParams.value || 0),
         currency: eventParams.currency || 'INR',
         content_type: 'product',
         order_id: eventParams.transaction_id,

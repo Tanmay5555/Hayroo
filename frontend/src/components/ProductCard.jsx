@@ -1,18 +1,21 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Star, Heart, Eye, ShoppingBag, Check, ImageOff } from 'lucide-react';
+import { Star, Heart, Eye, ShoppingBag, Check, ImageOff, Scale } from 'lucide-react';
 import { useCartStore } from '../store/useCartStore';
 import { useWishlistStore } from '../store/useWishlistStore';
+import { useCompareStore } from '../store/useCompareStore';
 
 export default function ProductCard({ product, onQuickView, viewMode = 'grid' }) {
   const { addToCart } = useCartStore();
   const { toggleWishlist, isInWishlist } = useWishlistStore();
+  const { toggleCompare, isInCompare } = useCompareStore();
 
   const [imageError, setImageError] = useState(false);
   const [isAdded, setIsAdded] = useState(false);
 
   const productId = product._id || product.id;
   const isLiked = isInWishlist(productId);
+  const isCompared = isInCompare(productId);
 
   const handleAddToCart = (e) => {
     e.preventDefault();
@@ -110,6 +113,18 @@ export default function ProductCard({ product, onQuickView, viewMode = 'grid' })
               </>
             )}
           </button>
+
+          <button
+            type="button"
+            onClick={() => toggleCompare(product)}
+            className={`btn-secondary btn-sm w-full flex items-center justify-center gap-1.5 ${
+              isCompared ? 'border-[var(--color-primary)] text-[var(--color-primary)]' : ''
+            }`}
+            aria-label={isCompared ? `Remove ${product.title} from compare` : `Compare ${product.title}`}
+          >
+            <Scale className="w-3.5 h-3.5" aria-hidden="true" />
+            {isCompared ? 'Comparing' : 'Compare'}
+          </button>
         </div>
       </article>
     );
@@ -171,6 +186,20 @@ export default function ProductCard({ product, onQuickView, viewMode = 'grid' })
             aria-label={isLiked ? 'Remove from wishlist' : 'Save to wishlist'}
           >
             <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-current' : ''}`} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleCompare(product)}
+            className={`p-1.5 rounded border transition-colors ${
+              isCompared
+                ? 'bg-[var(--color-primary-light)] text-[var(--color-primary)] border-[var(--color-primary)]'
+                : 'bg-[var(--color-card)]/95 text-[var(--color-text-muted)] border-[var(--color-border)] hover:text-[var(--color-primary)]'
+            }`}
+            title={isCompared ? 'Remove from compare' : 'Add to compare'}
+            aria-label={isCompared ? `Remove ${product.title} from compare` : `Compare ${product.title}`}
+          >
+            <Scale className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
       </div>
