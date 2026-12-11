@@ -12,6 +12,7 @@ import apiRoutes from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 import { verifyCsrfForCookieSessions } from './middleware/csrfMiddleware.js';
 import { getDynamicSitemapXml } from './controllers/seoController.js';
+import { getOrderVelocityMetrics } from './services/monitoringService.js';
 import { setupSwagger } from './config/swagger.js';
 
 const app = express();
@@ -276,6 +277,36 @@ app.get('/health', (req, res) => {
     timestamp: new Date(),
     rolesSupported: ['CUSTOMER', 'SELLER', 'ADMIN', 'SUPPORT_STAFF', 'DELIVERY_PARTNER'],
   });
+});
+
+// Operational telemetry & zero-order velocity check for Uptime / Alerting monitors
+app.get('/health/metrics', async (req, res, next) => {
+  try {
+    const dbConnected = mongoose.connection.readyState === 1;
+    const velocity = dbConnected
+      ? await getOrderVelocityMetrics()
+      : {
+          ordersLastHour: 0,
+          ordersLast24Hours: 0,
+          totalOrders: 0,
+          lastOrderAt: null,
+          zeroOrderAlert: false,
+          alertReason: null,
+        };
+    const mem = process.memoryUsage();
+    return res.status(dbConnected ? 200 : 503).json({
+      status: dbConnected ? 'ok' : 'degraded',
+      database: dbConnected ? 'connected' : 'disconnected',
+      uptimeSeconds: Math.round(process.uptime()),
+      rssMb: Math.round(mem.rss / (1024 * 1024)),
+      heapUsedMb: Math.round(mem.heapUsed / (1024 * 1024)),
+      sentryConfigured: Boolean(process.env.SENTRY_DSN),
+      ...velocity,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (err) {
+    return next(err);
+  }
 });
 
 // 404 & Global Error Handlers

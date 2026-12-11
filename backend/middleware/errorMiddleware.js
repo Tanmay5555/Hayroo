@@ -1,4 +1,5 @@
 import { sendError } from '../utils/apiResponse.js';
+import { reportServerException } from '../services/monitoringService.js';
 
 export const errorHandler = (err, req, res, next) => {
   const isProd = process.env.NODE_ENV === 'production';
@@ -42,6 +43,14 @@ export const errorHandler = (err, req, res, next) => {
 
   if (isProd && statusCode >= 500) {
     message = 'Internal Server Error';
+  }
+
+  if (statusCode >= 500) {
+    reportServerException(err, {
+      correlationId,
+      method: req.method,
+      path: req.originalUrl,
+    }).catch(() => {});
   }
 
   sendError(res, statusCode, message, isProd ? null : err.stack);
