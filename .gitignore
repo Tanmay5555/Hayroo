@@ -5,6 +5,9 @@ node_modules/
 
 # Testing & Coverage
 coverage/
+test-results/
+playwright-report/
+.playwright/
 *.lcov
 .nyc_output
 

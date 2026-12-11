@@ -1,0 +1,62 @@
+name: Hayroo CI & Launch Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
+
+    env:
+      MONGODB_URI: mongodb://127.0.0.1:27017/hayroo_ci
+      JWT_ACCESS_SECRET: ci_access_secret_at_least_32_characters_long
+      JWT_REFRESH_SECRET: ci_refresh_secret_at_least_32_characters_long
+      NODE_ENV: test
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint and build frontend
+        env:
+          VITE_API_URL: http://127.0.0.1:5050/api/v1
+        run: |
+          npm run lint --prefix frontend
+          npm run build --prefix frontend
+
+      - name: Run backend Jest suite
+        run: npm test --prefix backend
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Seed CI staging database and run E2E purchase flow
+        run: |
+          NODE_ENV=development node backend/seed.js
+          PORT=5050 ALLOWED_ORIGINS=http://localhost:5174,http://127.0.0.1:5174 NODE_ENV=development node backend/index.js &
+          BACKEND_PID=$!
+          npm run preview --prefix frontend -- --port 5174 --strictPort --host 127.0.0.1 &
+          FRONTEND_PID=$!
+          sleep 4
+          E2E_BASE_URL=http://127.0.0.1:5174 npx playwright test
+          STATUS=$?
+          kill $BACKEND_PID $FRONTEND_PID || true
+          exit $STATUS
